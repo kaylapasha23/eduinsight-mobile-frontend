@@ -21,6 +21,19 @@ class AuthService {
 
   static String? _cachedWorkingUrl;
 
+  static String _toApiRoot(String authBaseUrl) {
+    return authBaseUrl.endsWith('/auth')
+        ? authBaseUrl.substring(0, authBaseUrl.length - 5)
+        : authBaseUrl;
+  }
+
+  static bool _isJsonResponse(http.Response res) {
+    final ct = res.headers['content-type'] ?? '';
+    if (ct.toLowerCase().contains('application/json')) return true;
+    final body = res.body.trimLeft();
+    return body.startsWith('{') || body.startsWith('[');
+  }
+
   static const String _tokenKey = 'auth_token'; // hanya untuk membersihkan token lama
   static const String _userKey = 'auth_user';
 
@@ -43,23 +56,17 @@ class AuthService {
     };
     final encodedBody = jsonEncode(body);
 
-    if (_cachedWorkingUrl != null) {
-      try {
-        final res = await http
-            .post(
-              Uri.parse('$_cachedWorkingUrl/$endpoint'),
-              headers: mergedHeaders,
-              body: encodedBody,
-            )
-            .timeout(const Duration(seconds: 12));
-        return res;
-      } catch (e) {
-        debugPrint('Gagal di $_cachedWorkingUrl: $e');
-        _cachedWorkingUrl = null;
-      }
-    }
+    final savedApiRoot = await store.getApiBaseUrl();
+    final preferredAuthBase = savedApiRoot != null && savedApiRoot.isNotEmpty
+        ? '$savedApiRoot/auth'
+        : _cachedWorkingUrl;
 
-    for (final base in _candidateBaseUrls) {
+    final candidates = <String>[
+      if (preferredAuthBase != null) preferredAuthBase,
+      ..._candidateBaseUrls.where((b) => b != preferredAuthBase),
+    ];
+
+    for (final base in candidates) {
       try {
         final res = await http
             .post(
@@ -67,17 +74,24 @@ class AuthService {
               headers: mergedHeaders,
               body: encodedBody,
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 12));
+        // Abaikan 404/5xx non-API (mis. Next.js di port 3000) agar lanjut ke port backend 5001
+        if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
+          debugPrint('Lewati $base/$endpoint (status ${res.statusCode})');
+          continue;
+        }
         _cachedWorkingUrl = base;
         return res;
       } catch (e) {
         debugPrint('Gagal di $base: $e');
-        // coba kandidat berikutnya
+        if (base == _cachedWorkingUrl) {
+          _cachedWorkingUrl = null;
+        }
       }
     }
 
     throw Exception(
-      'Tidak dapat terhubung ke server backend di port 5001 maupun 3000. Pastikan node server.js sedang berjalan.',
+      'Tidak dapat terhubung ke server backend di port 5001 maupun 3000. Pastikan server backend sedang berjalan.',
     );
   }
 
@@ -86,34 +100,35 @@ class AuthService {
     String endpoint, {
     Map<String, String>? headers,
   }) async {
-    if (_cachedWorkingUrl != null) {
-      try {
-        final res = await http
-            .get(
-              Uri.parse('$_cachedWorkingUrl/$endpoint'),
-              headers: headers,
-            )
-            .timeout(const Duration(seconds: 12));
-        return res;
-      } catch (e) {
-        debugPrint('Gagal di $_cachedWorkingUrl: $e');
-        _cachedWorkingUrl = null;
-      }
-    }
+    final savedApiRoot = await store.getApiBaseUrl();
+    final preferredAuthBase = savedApiRoot != null && savedApiRoot.isNotEmpty
+        ? '$savedApiRoot/auth'
+        : _cachedWorkingUrl;
 
-    for (final base in _candidateBaseUrls) {
+    final candidates = <String>[
+      if (preferredAuthBase != null) preferredAuthBase,
+      ..._candidateBaseUrls.where((b) => b != preferredAuthBase),
+    ];
+
+    for (final base in candidates) {
       try {
         final res = await http
             .get(
               Uri.parse('$base/$endpoint'),
               headers: headers,
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
+          debugPrint('Lewati $base/$endpoint (status ${res.statusCode})');
+          continue;
+        }
         _cachedWorkingUrl = base;
         return res;
       } catch (e) {
         debugPrint('Gagal di $base: $e');
-        // coba kandidat berikutnya
+        if (base == _cachedWorkingUrl) {
+          _cachedWorkingUrl = null;
+        }
       }
     }
 
@@ -157,6 +172,9 @@ class AuthService {
         }
 
         await _saveToken(token);
+        if (_cachedWorkingUrl != null) {
+          await store.saveApiBaseUrl(_toApiRoot(_cachedWorkingUrl!));
+        }
         if (user is Map<String, dynamic>) {
           await _saveUser(user);
         }
@@ -213,6 +231,10 @@ class AuthService {
   // ─────────────────────────────────────────
   static Future<Map<String, dynamic>> logout() async {
     final token = await getToken();
+    final savedApiRoot = await store.getApiBaseUrl();
+    final logoutBase = (savedApiRoot != null && savedApiRoot.isNotEmpty)
+        ? '$savedApiRoot/auth'
+        : (_cachedWorkingUrl ?? _candidateBaseUrls.first);
     // Selalu hapus session lokal lebih dulu agar logout instan & tidak pernah nyangkut
     await _clearSession();
 
@@ -221,10 +243,9 @@ class AuthService {
     }
 
     try {
-      final base = _cachedWorkingUrl ?? _candidateBaseUrls.first;
       final response = await http
           .post(
-            Uri.parse('$base/logout'),
+            Uri.parse('$logoutBase/logout'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -258,7 +279,14 @@ class AuthService {
         },
       );
 
-      return jsonDecode(response.body);
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        return {
+          ...decoded,
+          'statusCode': response.statusCode,
+        };
+      }
+      return {'success': false, 'statusCode': response.statusCode};
     } catch (e) {
       return {
         'success': false,
@@ -299,6 +327,7 @@ class AuthService {
 
   /// Bersihkan session (logout)
   static Future<void> _clearSession() async {
+    _cachedWorkingUrl = null;
     await clearToken();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_userKey);
@@ -306,7 +335,8 @@ class AuthService {
   }
 
   /// Cek secara lokal apakah token JWT sudah kedaluwarsa berdasarkan klaim `exp`
-  static bool isTokenExpired(String token) {
+  /// Menggunakan durasi relatif (`exp - iat` vs `savedAt`) agar kebal terhadap selisih jam perangkat vs server.
+  static bool isTokenExpired(String token, {int? savedAtSeconds}) {
     try {
       final parts = token.split('.');
       if (parts.length != 3) return true;
@@ -315,6 +345,18 @@ class AuthService {
       if (payload is Map && payload['exp'] is num) {
         final expSeconds = (payload['exp'] as num).toInt();
         final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+        if (payload['iat'] is num) {
+          final iatSeconds = (payload['iat'] as num).toInt();
+          final ttlSeconds = expSeconds - iatSeconds;
+          if (savedAtSeconds != null && ttlSeconds > 0) {
+            return (nowSeconds - savedAtSeconds) >= (ttlSeconds - 30);
+          }
+          // Jika jam perangkat selisih jauh (>1 jam) dari server iat, jangan langsung anggap expired lokal
+          if ((nowSeconds - iatSeconds).abs() > 3600) {
+            return false;
+          }
+        }
         return nowSeconds >= (expSeconds - 30);
       }
       return false;
@@ -327,7 +369,8 @@ class AuthService {
   static Future<bool> isLoggedIn() async {
     final token = await getToken();
     if (token == null || token.isEmpty) return false;
-    if (isTokenExpired(token)) {
+    final savedAt = await store.getTokenSavedAt();
+    if (isTokenExpired(token, savedAtSeconds: savedAt)) {
       await _clearSession();
       return false;
     }

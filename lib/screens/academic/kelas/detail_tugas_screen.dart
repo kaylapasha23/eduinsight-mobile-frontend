@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:file_picker/file_picker.dart';
@@ -63,6 +63,18 @@ class _DetailTugasScreenState extends State<DetailTugasScreen> {
   double? _sheetHeight;
   bool _isDragging = false;
   bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final kelas = Provider.of<KelasProvider>(context, listen: false);
+      if (kelas.dynamicTasks.isEmpty) {
+        kelas.syncWithBackend(isSilent: true);
+      }
+    });
+  }
 
   /// Buka dialog tautkan link eksternal (Figma, Drive, GitHub, dll)
   Future<void> _showAddLinkDialog(KelasProvider kelas, String key) async {
@@ -180,10 +192,10 @@ class _DetailTugasScreenState extends State<DetailTugasScreen> {
   }
 
   /// Resolusi URL publik berkas tugas yang sudah tersimpan di server/Cloudinary
-  String? _resolveRemoteFileUrl(KelasProvider kelas, String key) {
+  Future<String?> _resolveRemoteFileUrl(KelasProvider kelas, String key) async {
     final raw = kelas.submittedFileUrlFor(key);
     final subId = kelas.submissionIdFor(key);
-    final origin = AcademicApiService.productionBaseUrl.replaceAll(RegExp(r'/api/?$'), '');
+    final origin = await AcademicApiService.getActiveOrigin();
     if (raw != null && raw.isNotEmpty) {
       if (raw.startsWith('http://') || raw.startsWith('https://')) {
         return raw;
@@ -191,21 +203,30 @@ class _DetailTugasScreenState extends State<DetailTugasScreen> {
       return '$origin${raw.startsWith('/') ? raw : '/$raw'}';
     }
     if (subId != null && subId.isNotEmpty) {
-      return '${AcademicApiService.productionBaseUrl}/pengumpulan-tugas/$subId/file';
+      return '$origin/api/pengumpulan-tugas/$subId/file';
     }
     return null;
   }
 
-  /// Buka berkas mahasiswa di FileViewerScreen (render asli: PDF, gambar, teks, Office)
+  /// Buka berkas mahasiswa di FileViewerScreen (render asli: PDF, gambar, teks, Office, video, audio, dll)
   Future<void> _openStudentFile(KelasProvider kelas, String key, String fileName) async {
     final local = kelas.platformFileFor(key, fileName);
 
+    String? localPath;
     Uint8List? bytes;
     if (local != null) {
+      if (!kIsWeb) {
+        try {
+          localPath = local.path;
+        } catch (_) {}
+      }
       try {
         bytes = Uint8List.fromList(await local.readAsBytes());
       } catch (_) {}
     }
+
+    final remoteUrl = await _resolveRemoteFileUrl(kelas, key);
+    final subId = kelas.submissionIdFor(key);
 
     if (!mounted) return;
     Navigator.push(
@@ -213,9 +234,10 @@ class _DetailTugasScreenState extends State<DetailTugasScreen> {
       MaterialPageRoute(
         builder: (_) => FileViewerScreen(
           title: fileName,
-          localFilePath: local?.path,
+          localFilePath: localPath,
           fileBytes: bytes,
-          fileUrl: _resolveRemoteFileUrl(kelas, key),
+          fileUrl: remoteUrl,
+          submissionId: subId,
         ),
       ),
     );
@@ -802,66 +824,72 @@ class _DetailTugasScreenState extends State<DetailTugasScreen> {
                                     ),
                                     const SizedBox(height: 10),
                                     ...lecturerDocs.map(
-                                      (doc) => GestureDetector(
-                                        onTap: () {
-                                          Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (context) => FileViewerScreen(
-                                                title: doc,
-                                                fileUrl: lecturerDocUrl,
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        child: Container(
-                                          margin: const EdgeInsets.only(
-                                              bottom: 8),
-                                          padding:
-                                              const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 12,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: secondaryBg,
-                                            borderRadius:
-                                                BorderRadius.circular(14),
-                                            border: Border.all(
-                                              color: borderColor,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.file_present_rounded,
-                                                size: 20,
-                                                color: Color(0xFF60A5FA),
-                                              ),
-                                              const SizedBox(width: 10),
-                                              Expanded(
-                                                child: Text(
-                                                  doc,
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    fontWeight:
-                                                        FontWeight.w600,
-                                                    color: isDark
-                                                        ? Colors.white
-                                                        : const Color(0xFF1E293B),
-                                                  ),
+                                      (doc) {
+                                        final docExt = doc.contains('.')
+                                            ? doc.split('.').last.toLowerCase()
+                                            : '';
+                                        return GestureDetector(
+                                          onTap: () {
+                                            Navigator.push(
+                                              context,
+                                              MaterialPageRoute(
+                                                builder: (context) => FileViewerScreen(
+                                                  title: doc,
+                                                  fileUrl: lecturerDocUrl,
+                                                  taskId: resolvedTaskId,
                                                 ),
                                               ),
-                                              Icon(
-                                                Icons.visibility_rounded,
-                                                size: 18,
-                                                color: isDark
-                                                    ? const Color(0xFFBFDBFE)
-                                                    : const Color(0xFF64748B),
+                                            );
+                                          },
+                                          child: Container(
+                                            margin: const EdgeInsets.only(
+                                                bottom: 8),
+                                            padding:
+                                                const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 12,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: secondaryBg,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color: borderColor,
                                               ),
-                                            ],
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  _iconForExt(docExt),
+                                                  size: 20,
+                                                  color: _colorForExt(docExt),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Text(
+                                                    doc,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: isDark
+                                                          ? Colors.white
+                                                          : const Color(0xFF1E293B),
+                                                    ),
+                                                  ),
+                                                ),
+                                                Icon(
+                                                  Icons.visibility_rounded,
+                                                  size: 18,
+                                                  color: isDark
+                                                      ? const Color(0xFFBFDBFE)
+                                                      : const Color(0xFF64748B),
+                                                ),
+                                              ],
+                                            ),
                                           ),
-                                        ),
-                                      ),
+                                        );
+                                      },
                                     ),
                                   ],
                                 ],

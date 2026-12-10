@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../database/app_database.dart';
+import '../services/academic_api_service.dart';
 import '../services/auth_service.dart';
 import '../services/notification_service.dart';
 import 'token_store.dart';
@@ -40,9 +41,15 @@ class AuthProvider extends ChangeNotifier {
       if (_user == null) {
         // Ambil ulang profil dari server jika user JSON lokal sempat hilang
         final prof = await AuthService.getProfile();
+        final statusCode = prof['statusCode'];
         if (prof['success'] == true && prof['data'] is Map) {
-          _user = Map<String, dynamic>.from(prof['data']);
-        } else {
+          final dataMap = Map<String, dynamic>.from(prof['data']);
+          final nestedUser = dataMap['user'];
+          _user = nestedUser is Map
+              ? Map<String, dynamic>.from(nestedUser)
+              : dataMap;
+        } else if (statusCode == 401) {
+          // Hanya hapus sesi jika server secara eksplisit menolak token (401)
           await _clearLocalUserCaches();
           await clearToken();
           _isLoggedIn = false;
@@ -146,6 +153,7 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
 
     await AuthService.logout();
+    AcademicApiService.resetCachedBase();
     await clearToken();
     await _clearLocalUserCaches();
 

@@ -88,13 +88,172 @@ const List<UpcomingTaskItem> daftarTugasMendatang = [
   ),
 ];
 
-// Titik default grafik IPS per semester (Smt 1 - Smt 4)
-const List<FlSpot> titikNilaiSemester = [
-  FlSpot(1, 0.00),
-  FlSpot(2, 0.00),
-  FlSpot(3, 0.00),
-  FlSpot(4, 0.00),
-];
+/// Menghitung titik grafik Perkembangan Nilai (skala 0-100) untuk Smt 1-4
+/// berdasarkan rata-rata keseluruhan skor mata kuliah (bukan IPK 0-4.00).
+/// Jika Smt 1 belum memiliki nilai mata kuliah, memakai rata-rata nilai tugas yang sudah dinilai.
+List<FlSpot> computeOverallScoreChartSpots({
+  required List<Map<String, dynamic>> nilaiSemester,
+  List<TaskItem> dynamicTasks = const [],
+}) {
+  final List<FlSpot> spots = [];
+  for (int i = 0; i < 4; i++) {
+    double avgScore = 0.0;
+    if (i < nilaiSemester.length) {
+      final matkulList = nilaiSemester[i]['matkul'];
+      if (matkulList is List) {
+        double sum = 0.0;
+        int count = 0;
+        for (final item in matkulList) {
+          if (item is Map) {
+            final raw = item['score'];
+            final num? rawScore = raw is num
+                ? raw
+                : (raw != null ? num.tryParse(raw.toString()) : null);
+            final String grade = item['grade']?.toString().trim() ?? '-';
+            if (rawScore != null && (rawScore > 0 || grade != '-')) {
+              sum += rawScore.toDouble().clamp(0.0, 100.0);
+              count++;
+            }
+          }
+        }
+        if (count > 0) {
+          avgScore = (sum / count).clamp(0.0, 100.0).toDouble();
+        }
+      }
+    }
+
+    if (i == 0 && avgScore == 0.0 && dynamicTasks.isNotEmpty) {
+      double taskSum = 0.0;
+      int taskCount = 0;
+      for (final t in dynamicTasks) {
+        if (t.isGraded && t.score != null) {
+          taskSum += t.score!.toDouble().clamp(0.0, 100.0);
+          taskCount++;
+        }
+      }
+      if (taskCount > 0) {
+        avgScore = (taskSum / taskCount).clamp(0.0, 100.0).toDouble();
+      }
+    }
+
+    spots.add(FlSpot((i + 1).toDouble(), avgScore));
+  }
+  return spots;
+}
+
+/// Menghitung jadwal kelas mendatang untuk hari ini atau besok (tidak digabung):
+/// - Urut paling dekat di atas (termasuk yang sedang berlangsung).
+/// - Kelas hari ini yang jam selesainya sudah lewat langsung hilang.
+/// - Selama masih ada kelas hari ini yang belum selesai, hanya kelas hari ini yang ditampilkan.
+/// - Jika semua kelas hari ini sudah selesai (atau hari ini kosong), barulah kelas besok ditampilkan.
+List<ClassScheduleItem> getUpcomingClassesForTodayAndTomorrow({
+  required DateTime now,
+  required List<JadwalKelasSemester> schedules,
+  int? maxItems,
+}) {
+  const dayNames = {
+    1: 'Senin',
+    2: 'Selasa',
+    3: 'Rabu',
+    4: 'Kamis',
+    5: 'Jumat',
+    6: 'Sabtu',
+    7: 'Minggu',
+  };
+
+  final List<({DateTime startTime, ClassScheduleItem item})> candidates = [];
+  final todayBase = DateTime(now.year, now.month, now.day);
+
+  for (int dayOffset = 0; dayOffset <= 1; dayOffset++) {
+    final targetDate = todayBase.add(Duration(days: dayOffset));
+    final targetDayName = dayNames[targetDate.weekday] ?? '';
+
+    final daySchedules = schedules
+        .where((j) => j.hari.toLowerCase() == targetDayName.toLowerCase())
+        .toList();
+
+    for (final sched in daySchedules) {
+      final parts = sched.jam.replaceAll('WIB', '').trim().split('-');
+      if (parts.length < 2) continue;
+
+      final startSplit = parts[0].trim().replaceAll('.', ':').split(':');
+      final endSplit = parts[1].trim().replaceAll('.', ':').split(':');
+      if (startSplit.length < 2 || endSplit.length < 2) continue;
+
+      final startHour = int.tryParse(startSplit[0]) ?? 0;
+      final startMinute = int.tryParse(startSplit[1]) ?? 0;
+      final endHour = int.tryParse(endSplit[0]) ?? 0;
+      final endMinute = int.tryParse(endSplit[1]) ?? 0;
+
+      final startTime = DateTime(
+        targetDate.year,
+        targetDate.month,
+        targetDate.day,
+        startHour,
+        startMinute,
+      );
+      final endTime = DateTime(
+        targetDate.year,
+        targetDate.month,
+        targetDate.day,
+        endHour,
+        endMinute,
+      );
+
+      // Hari ini: jika jam selesai sudah lewat, langsung hilangkan
+      if (dayOffset == 0 && now.isAfter(endTime)) {
+        continue;
+      }
+
+      String countdownText;
+      bool isOngoing = false;
+
+      if (dayOffset == 0) {
+        if (!now.isBefore(startTime)) {
+          isOngoing = true;
+          countdownText = 'Sedang Berlangsung';
+        } else {
+          final diff = startTime.difference(now);
+          final totalMinutes = diff.inMinutes;
+          if (totalMinutes < 1) {
+            countdownText = 'Segera dimulai';
+          } else if (totalMinutes < 60) {
+            countdownText = 'Dalam $totalMinutes Menit';
+          } else {
+            final hours = diff.inHours;
+            final remainingMinutes = totalMinutes % 60;
+            countdownText = remainingMinutes == 0
+                ? 'Dalam $hours Jam'
+                : 'Dalam $hours Jam $remainingMinutes Menit';
+          }
+        }
+      } else {
+        countdownText = 'Besok • $targetDayName';
+      }
+
+      candidates.add((
+        startTime: startTime,
+        item: ClassScheduleItem(
+          title: sched.nama,
+          time: sched.jam,
+          room: sched.ruang,
+          countdown: countdownText,
+          lecturer: sched.dosen,
+          isOngoing: isOngoing,
+        ),
+      ));
+    }
+
+    // Jika hari ini masih ada jadwal (sedang berlangsung / mendatang), jangan gabungkan dengan besok
+    if (dayOffset == 0 && candidates.isNotEmpty) {
+      break;
+    }
+  }
+
+  candidates.sort((a, b) => a.startTime.compareTo(b.startTime));
+  final limited = maxItems != null ? candidates.take(maxItems) : candidates;
+  return limited.map((e) => e.item).toList();
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -106,6 +265,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   Timer? _timer;
   DateTime _now = DateTime.now();
+  bool _isHandlingSessionExpired = false;
 
   @override
   void initState() {
@@ -137,12 +297,15 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
     AcademicApiService.onSessionExpired = () {
-      if (!mounted) return;
+      if (!mounted || _isHandlingSessionExpired) return;
+      _isHandlingSessionExpired = true;
       final nav = Navigator.of(context);
       academic.clear();
       kelas.resetForUser(resync: false);
       auth.logout().then((_) {
-        nav.pushNamedAndRemoveUntil('/login', (route) => false);
+        if (mounted) {
+          nav.pushNamedAndRemoveUntil('/login', (route) => false);
+        }
       });
     };
     // Sinkronisasi senyap di background tanpa pernah mengosongkan/kedip data di memori
@@ -153,6 +316,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    AcademicApiService.onSessionExpired = null;
     super.dispose();
   }
 
@@ -164,116 +328,13 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Selamat Malam 🌙';
   }
 
-  /// Menghitung jadwal kelas mendatang secara bergulir (rolling 7 hari):
-  /// - Urut paling dekat di atas (termasuk yang sedang berlangsung).
-  /// - Kelas hari ini yang jam selesainya sudah lewat langsung hilang.
-  /// - Kelas berikutnya naik ke atas, disusul kelas besok & hari-hari selanjutnya berulang terus.
-  List<ClassScheduleItem> _getUpcomingRollingClasses({int maxItems = 4}) {
-    const dayNames = {
-      1: 'Senin',
-      2: 'Selasa',
-      3: 'Rabu',
-      4: 'Kamis',
-      5: 'Jumat',
-      6: 'Sabtu',
-      7: 'Minggu',
-    };
-
-    final List<({DateTime startTime, ClassScheduleItem item})> candidates = [];
-    final todayBase = DateTime(_now.year, _now.month, _now.day);
-
-    for (int dayOffset = 0; dayOffset <= 7; dayOffset++) {
-      final targetDate = todayBase.add(Duration(days: dayOffset));
-      final targetDayName = dayNames[targetDate.weekday] ?? '';
-
-      final daySchedules = daftarJadwalSemester
-          .where((j) => j.hari.toLowerCase() == targetDayName.toLowerCase())
-          .toList();
-
-      for (final sched in daySchedules) {
-        final parts = sched.jam.replaceAll('WIB', '').trim().split('-');
-        if (parts.length < 2) continue;
-
-        final startSplit = parts[0].trim().replaceAll('.', ':').split(':');
-        final endSplit = parts[1].trim().replaceAll('.', ':').split(':');
-        if (startSplit.length < 2 || endSplit.length < 2) continue;
-
-        final startHour = int.tryParse(startSplit[0]) ?? 0;
-        final startMinute = int.tryParse(startSplit[1]) ?? 0;
-        final endHour = int.tryParse(endSplit[0]) ?? 0;
-        final endMinute = int.tryParse(endSplit[1]) ?? 0;
-
-        final startTime = DateTime(
-          targetDate.year,
-          targetDate.month,
-          targetDate.day,
-          startHour,
-          startMinute,
-        );
-        final endTime = DateTime(
-          targetDate.year,
-          targetDate.month,
-          targetDate.day,
-          endHour,
-          endMinute,
-        );
-
-        // Hari ini: jika jam selesai sudah lewat, langsung hilangkan
-        if (dayOffset == 0 && _now.isAfter(endTime)) {
-          continue;
-        }
-        // Hari ke-7 (minggu depan di hari yang sama): hanya masukkan kelas yang hari ini sudah lewat agar tidak duplikat
-        if (dayOffset == 7) {
-          final todayEnd = DateTime(_now.year, _now.month, _now.day, endHour, endMinute);
-          if (!_now.isAfter(todayEnd)) continue;
-        }
-
-        String countdownText;
-        bool isOngoing = false;
-
-        if (dayOffset == 0) {
-          if (!_now.isBefore(startTime)) {
-            isOngoing = true;
-            countdownText = 'Sedang Berlangsung';
-          } else {
-            final diff = startTime.difference(_now);
-            final totalMinutes = diff.inMinutes;
-            if (totalMinutes < 1) {
-              countdownText = 'Segera dimulai';
-            } else if (totalMinutes < 60) {
-              countdownText = 'Dalam $totalMinutes Menit';
-            } else {
-              final hours = diff.inHours;
-              final remainingMinutes = totalMinutes % 60;
-              countdownText = remainingMinutes == 0
-                  ? 'Dalam $hours Jam'
-                  : 'Dalam $hours Jam $remainingMinutes Menit';
-            }
-          }
-        } else if (dayOffset == 1) {
-          countdownText = 'Besok • $targetDayName';
-        } else if (dayOffset < 7) {
-          countdownText = '$targetDayName ($dayOffset Hari Lagi)';
-        } else {
-          countdownText = '$targetDayName Depan';
-        }
-
-        candidates.add((
-          startTime: startTime,
-          item: ClassScheduleItem(
-            title: sched.nama,
-            time: sched.jam,
-            room: sched.ruang,
-            countdown: countdownText,
-            lecturer: sched.dosen,
-            isOngoing: isOngoing,
-          ),
-        ));
-      }
-    }
-
-    candidates.sort((a, b) => a.startTime.compareTo(b.startTime));
-    return candidates.take(maxItems).map((e) => e.item).toList();
+  /// Menghitung jadwal kelas mendatang hanya untuk hari ini dan besok.
+  List<ClassScheduleItem> _getUpcomingRollingClasses({int? maxItems}) {
+    return getUpcomingClassesForTodayAndTomorrow(
+      now: _now,
+      schedules: daftarJadwalSemester,
+      maxItems: maxItems,
+    );
   }
 
   /// Menentukan label badge tenggat waktu untuk kartu Tugas Mendatang
@@ -302,17 +363,15 @@ class _HomeScreenState extends State<HomeScreen> {
     final themeProvider = Provider.of<ThemeProvider>(context);
     final authProvider = Provider.of<AuthProvider>(context);
     final academicProvider = Provider.of<AcademicProvider>(context);
+    final kelasProvider = Provider.of<KelasProvider>(context);
     final isDark = themeProvider.isDarkMode;
 
     final double kehadiranPersen = academicProvider.attendanceRate;
     final double nilaiPerkembangan = academicProvider.ips;
-    final double chartVal = nilaiPerkembangan.clamp(0.0, 4.0).toDouble();
-    final List<FlSpot> chartSpots = [
-      FlSpot(1, chartVal),
-      const FlSpot(2, 0.00),
-      const FlSpot(3, 0.00),
-      const FlSpot(4, 0.00),
-    ];
+    final List<FlSpot> chartSpots = computeOverallScoreChartSpots(
+      nilaiSemester: academicProvider.nilaiSemester,
+      dynamicTasks: kelasProvider.dynamicTasks,
+    );
 
     final backgroundColor =
         isDark ? const Color(0xFF1E222A) : const Color(0xFFF7F9FC);
@@ -430,9 +489,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   const SizedBox(height: 24),
 
-                  // ================= SECTION 1: JADWAL KELAS MENDATANG (BERGULIR) =================
+                  // ================= SECTION 1: JADWAL KELAS MENDATANG (HARI INI & BESOK) =================
                   () {
-                    final upcomingClasses = _getUpcomingRollingClasses(maxItems: 4);
+                    final upcomingClasses = _getUpcomingRollingClasses();
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -469,7 +528,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
-                                  'Belum Ada Jadwal Kelas',
+                                  'Tidak Ada Jadwal Kelas',
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
@@ -478,7 +537,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Jadwal perkuliahan belum tersedia untuk semester ini.',
+                                  'Tidak ada jadwal perkuliahan untuk hari ini dan besok.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 12,
@@ -579,7 +638,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   const SizedBox(height: 24),
 
-                  // ================= SECTION 3: GRAFIK PERKEMBANGAN NILAI =================
+                  // ================= SECTION 3: GRAFIK Perkembangan Nilai =================
                   _buildSectionHeader(
                     title: 'Perkembangan Nilai',
                     badgeText: 'Stabil',
@@ -656,7 +715,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // Modern Perkembangan Nilai Card
+  // Modern Perkembangan IPK Sementara
   Widget _buildModernIpkCard(double nilaiPerkembangan, bool isDark, Color cardBg) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
@@ -682,7 +741,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'Perkembangan Nilai',
+                  'IPK Sementara',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -1155,7 +1214,7 @@ class _HomeScreenState extends State<HomeScreen> {
             minX: 0.75,
             maxX: 4.25,
             minY: 0.0,
-            maxY: 4.0,
+            maxY: 100.0,
             lineTouchData: LineTouchData(
               handleBuiltInTouches: true,
               touchTooltipData: LineTouchTooltipData(
@@ -1168,6 +1227,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 getTooltipItems: (List<LineBarSpot> touchedBarSpots) {
                   return touchedBarSpots.map((barSpot) {
                     final smt = barSpot.x.toInt();
+                    final scoreLabel = barSpot.y % 1 == 0
+                        ? barSpot.y.toInt().toString()
+                        : barSpot.y.toStringAsFixed(1);
                     return LineTooltipItem(
                       'Smt $smt\n',
                       TextStyle(
@@ -1177,7 +1239,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       children: [
                         TextSpan(
-                          text: barSpot.y.toStringAsFixed(2),
+                          text: scoreLabel,
                           style: TextStyle(
                             color: isDark ? Colors.white : const Color(0xFF0F172A),
                             fontWeight: FontWeight.w900,
@@ -1193,7 +1255,7 @@ class _HomeScreenState extends State<HomeScreen> {
             gridData: FlGridData(
               show: true,
               drawVerticalLine: false,
-              horizontalInterval: 1.0,
+              horizontalInterval: 20.0,
               getDrawingHorizontalLine: (val) {
                 return FlLine(
                   color: gridLineColor,
@@ -1208,11 +1270,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 sideTitles: SideTitles(
                   showTitles: true,
                   reservedSize: 40,
-                  interval: 1.0,
+                  interval: 20.0,
                   getTitlesWidget: (val, meta) {
-                    if (val < 0.0 || val > 4.0) return const SizedBox.shrink();
+                    if (val < 0.0 || val > 100.0) return const SizedBox.shrink();
+                    final intVal = val.round();
+                    if (intVal % 20 != 0 || (val - intVal).abs() > 0.01) {
+                      return const SizedBox.shrink();
+                    }
                     return Text(
-                      val.toStringAsFixed(1),
+                      '$intVal',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w800,

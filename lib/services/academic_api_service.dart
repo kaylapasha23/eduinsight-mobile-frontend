@@ -24,13 +24,36 @@ class AcademicApiService {
   /// Callback opsional ketika server menolak token (401) karena sesi kedaluwarsa
   static VoidCallback? onSessionExpired;
 
+  static void resetCachedBase() {
+    _cachedWorkingBase = null;
+  }
+
+  /// Mengembalikan origin server aktif (tanpa akhiran `/api`) untuk resolusi URL berkas relatif
+  static Future<String> getActiveOrigin() async {
+    final savedBase = await store.getApiBaseUrl();
+    final base = (savedBase != null && savedBase.isNotEmpty)
+        ? savedBase
+        : (_cachedWorkingBase ?? productionBaseUrl);
+    return base.replaceAll(RegExp(r'/api/?$'), '');
+  }
+
+  static Future<List<String>> _orderedCandidates() async {
+    final savedBase = await store.getApiBaseUrl();
+    final preferred = (savedBase != null && savedBase.isNotEmpty)
+        ? savedBase
+        : _cachedWorkingBase;
+    if (preferred == null) return _baseUrls;
+    return [preferred, ..._baseUrls.where((b) => b != preferred)];
+  }
+
   static Future<http.Response?> _getWithFallback(
     String endpoint, {
     Map<String, String>? headers,
   }) async {
-    final candidates = _cachedWorkingBase != null
-        ? [_cachedWorkingBase!, ..._baseUrls.where((b) => b != _cachedWorkingBase)]
-        : _baseUrls;
+    final savedBase = await store.getApiBaseUrl();
+    final candidates = await _orderedCandidates();
+    final hasAuthHeader =
+        headers != null && (headers['Authorization']?.isNotEmpty ?? false);
 
     for (final base in candidates) {
       try {
@@ -42,8 +65,18 @@ class AcademicApiService {
           return res;
         }
         if (res.statusCode == 401) {
-          // Token kedaluwarsa/tidak valid — jangan fallback ke server lokal atau campur data
-          onSessionExpired?.call();
+          // Jangan anggap sesi berakhir jika 401 berasal dari server fallback yang berbeda dengan server login
+          if (savedBase != null && savedBase.isNotEmpty && base != savedBase) {
+            continue;
+          }
+          // Hanya picu logout otomatis bila request memang membawa token aktif & token masih sama
+          if (hasAuthHeader) {
+            final currentToken = await store.getToken();
+            if (currentToken != null &&
+                'Bearer $currentToken' == headers['Authorization']) {
+              onSessionExpired?.call();
+            }
+          }
           return null;
         }
       } catch (_) {
@@ -321,8 +354,9 @@ class AcademicApiService {
   }) async {
     try {
       final token = await store.getToken();
+      final candidates = await _orderedCandidates();
 
-      for (final base in _baseUrls) {
+      for (final base in candidates) {
         try {
           if (fileBytes != null && fileBytes.isNotEmpty && fileName != null) {
             // Upload file biner langsung via Multipart (didukung di Web CanvasKit/HTML & Mobile)
@@ -403,8 +437,9 @@ class AcademicApiService {
       final headers = <String, String>{
         if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
       };
+      final candidates = await _orderedCandidates();
 
-      for (final base in _baseUrls) {
+      for (final base in candidates) {
         try {
           final res = await http
               .delete(

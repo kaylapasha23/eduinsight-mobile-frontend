@@ -169,6 +169,12 @@ class NotificationService {
 
   static String? _cachedFcmToken;
 
+  static Future<List<String>> _orderedBaseUrls() async {
+    final savedBase = await store.getApiBaseUrl();
+    if (savedBase == null || savedBase.isEmpty) return _baseUrls;
+    return [savedBase, ..._baseUrls.where((b) => b != savedBase)];
+  }
+
   /// Inisialisasi Firebase & polling sinkronisasi notifikasi (non-blocking agar startup HP cepat)
   static Future<void> init() async {
     if (!kIsWeb) {
@@ -267,7 +273,8 @@ class NotificationService {
       return;
     }
 
-    for (final base in _baseUrls) {
+    final candidates = await _orderedBaseUrls();
+    for (final base in candidates) {
       try {
         final res = await http.post(
           Uri.parse('$base/notifications/fcm-token'),
@@ -299,7 +306,8 @@ class NotificationService {
       return;
     }
 
-    for (final base in _baseUrls) {
+    final candidates = await _orderedBaseUrls();
+    for (final base in candidates) {
       try {
         final res = await http.get(
           Uri.parse('$base/notifications'),
