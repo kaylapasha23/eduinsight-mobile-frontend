@@ -84,14 +84,25 @@ class _NotificationScreenState extends State<NotificationScreen> {
   }
 
   String _formatTimestamp(DateTime dt) {
+    final localDt = dt.toLocal();
     final now = DateTime.now();
-    final diff = now.difference(dt);
+    final diff = now.difference(localDt);
 
-    if (diff.inSeconds < 60) return 'Baru saja';
-    if (diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
-    if (diff.inHours < 24) return '${diff.inHours} jam lalu';
-    if (diff.inDays == 1) return 'Kemarin';
-    return '${dt.day}/${dt.month}/${dt.year}';
+    final hh = localDt.hour.toString().padLeft(2, '0');
+    final mm = localDt.minute.toString().padLeft(2, '0');
+    final timeStr = '$hh:$mm';
+
+    if (diff.inSeconds >= 0 && diff.inSeconds < 60) return 'Baru saja';
+    if (diff.inMinutes >= 0 && diff.inMinutes < 60) return '${diff.inMinutes} menit lalu';
+
+    // Hitung selisih berdasarkan tanggal kalender lokal (bukan diff.inDays = jam / 24)
+    final todayDate = DateTime(now.year, now.month, now.day);
+    final targetDate = DateTime(localDt.year, localDt.month, localDt.day);
+    final calendarDiff = todayDate.difference(targetDate).inDays;
+
+    if (calendarDiff == 0) return 'Hari ini, $timeStr';
+    if (calendarDiff == 1) return 'Kemarin, $timeStr';
+    return '${localDt.day}/${localDt.month}/${localDt.year}, $timeStr';
   }
 
   @override
@@ -249,6 +260,7 @@ class _NotificationScreenState extends State<NotificationScreen> {
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
+                                    const SizedBox(width: 8),
                                     Text(
                                       _formatTimestamp(notif.timestamp),
                                       style: TextStyle(

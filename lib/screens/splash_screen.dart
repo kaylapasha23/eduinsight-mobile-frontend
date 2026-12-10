@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/academic_provider.dart';
+import 'academic/kelas/kelas_provider.dart';
+import '../services/notification_service.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -47,13 +50,27 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   void _handleNavigation() async {
-    // 2 detik pas: cepat, elegan, tidak bikin nunggu lama
-    await Future.delayed(const Duration(milliseconds: 2000));
-    if (!mounted) return;
-
-    // Pastikan user data di Provider terisi jika ada session tersimpan
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final kelasProvider = Provider.of<KelasProvider>(context, listen: false);
+    final academicProvider = Provider.of<AcademicProvider>(context, listen: false);
+
+    // Jalankan animasi splash 2 detik secara paralel dengan cek sesi & preload data akademik
+    final minDelay = Future.delayed(const Duration(milliseconds: 2000));
+
     await authProvider.init();
+    if (authProvider.isLoggedIn) {
+      try {
+        await Future.wait([
+          minDelay,
+          academicProvider.syncAll(force: true),
+          kelasProvider.syncWithBackend(isSilent: true),
+        ]).timeout(const Duration(seconds: 4));
+      } catch (_) {}
+      NotificationService.syncFcmTokenForCurrentUser();
+      NotificationService.fetchNotificationsFromBackend();
+    } else {
+      await minDelay;
+    }
 
     if (mounted) {
       Navigator.pushReplacementNamed(

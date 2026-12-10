@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/academic_provider.dart';
 import '../academic/kelas/kelas_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -14,6 +15,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
+  bool _isPreloading = false;
 
   @override
   void dispose() {
@@ -32,6 +34,8 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     final authProvider = Provider.of<AuthProvider>(context, listen: false);
+    final kelasProvider = Provider.of<KelasProvider>(context, listen: false);
+    final academicProvider = Provider.of<AcademicProvider>(context, listen: false);
 
     final success = await authProvider.login(
       email: email,
@@ -51,10 +55,19 @@ class _LoginScreenState extends State<LoginScreen> {
         }
         return;
       }
-      // Reset state & sinkronkan ulang data tugas khusus mahasiswa yang baru login
-      final kelasProvider = Provider.of<KelasProvider>(context, listen: false);
-      await kelasProvider.resetForUser(resync: true);
+
+      // Preload paralel tugas, kehadiran, IPK/KHS, & evaluasi AI sebelum masuk Beranda agar 0ms delay
+      setState(() => _isPreloading = true);
+      academicProvider.clear();
+      try {
+        await Future.wait([
+          kelasProvider.resetForUser(resync: true),
+          academicProvider.syncAll(force: true),
+        ]).timeout(const Duration(seconds: 6));
+      } catch (_) {}
+
       if (mounted) {
+        setState(() => _isPreloading = false);
         Navigator.pushReplacementNamed(context, '/home');
       }
     } else if (mounted) {
@@ -238,7 +251,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ],
                       ),
                       child: ElevatedButton(
-                        onPressed: auth.isLoading ? null : _login,
+                        onPressed: (auth.isLoading || _isPreloading) ? null : _login,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.transparent,
                           shadowColor: Colors.transparent,
@@ -247,7 +260,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             borderRadius: BorderRadius.circular(18),
                           ),
                         ),
-                        child: auth.isLoading
+                        child: (auth.isLoading || _isPreloading)
                             ? const SizedBox(
                                 width: 24,
                                 height: 24,

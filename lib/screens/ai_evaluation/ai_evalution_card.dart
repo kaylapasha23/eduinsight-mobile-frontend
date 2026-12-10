@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import '../../services/academic_api_service.dart';
+import 'package:provider/provider.dart';
+import '../../providers/academic_provider.dart';
 import '../common_widgets.dart';
 
 // ---------- Warna ----------
@@ -150,18 +151,21 @@ class AiEvalutionScreen extends StatefulWidget {
 
 class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
   DateTime? _selectedDate;
-  List<AiDateGroup> _evaluations = [];
-  bool _isLoading = true;
-  bool _isOfflineFallback = false;
   Timer? _realtimeTimer;
 
   @override
   void initState() {
     super.initState();
-    _loadEvaluations();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<AcademicProvider>(context, listen: false).syncAll();
+      }
+    });
     // Polling ringan setiap 25 detik agar HP tetap responsif dan tidak boros baterai
     _realtimeTimer = Timer.periodic(const Duration(seconds: 25), (_) {
-      _loadEvaluations(isSilent: true);
+      if (mounted) {
+        Provider.of<AcademicProvider>(context, listen: false).syncAll(force: true);
+      }
     });
   }
 
@@ -171,45 +175,8 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
     super.dispose();
   }
 
-  Future<void> _loadEvaluations({bool isSilent = false}) async {
-    if (!isSilent) {
-      setState(() {
-        _isLoading = true;
-      });
-    }
-
-    try {
-      final data = await AcademicApiService.fetchEvaluasi();
-      if (mounted) {
-        if (data != null) {
-          // Berhasil terhubung ke backend
-          final parsed = data.map((json) => AiDateGroup.fromJson(json)).toList();
-          // Urutkan evaluasi dari yang paling baru
-          parsed.sort((a, b) => b.dateTime.compareTo(a.dateTime));
-
-          setState(() {
-            _evaluations = parsed;
-            _isOfflineFallback = false;
-            _isLoading = false;
-          });
-        } else if (!isSilent) {
-          // Gagal koneksi backend -> gunakan sampel data agar tidak crash
-          setState(() {
-            _evaluations = List.from(dataEvaluasiSampel);
-            _isOfflineFallback = true;
-            _isLoading = false;
-          });
-        }
-      }
-    } catch (_) {
-      if (mounted && !isSilent) {
-        setState(() {
-          _evaluations = List.from(dataEvaluasiSampel);
-          _isOfflineFallback = true;
-          _isLoading = false;
-        });
-      }
-    }
+  Future<void> _loadEvaluations() async {
+    await Provider.of<AcademicProvider>(context, listen: false).syncAll(force: true);
   }
 
   String _formatDate(DateTime date) {
@@ -237,49 +204,22 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final academicProvider = Provider.of<AcademicProvider>(context);
     final bgColor = isDark ? const Color(0xFF1E222A) : const Color(0xFFF7F9FC);
+
+    final List<AiDateGroup> evaluations = academicProvider.evaluations
+        .map((json) => AiDateGroup.fromJson(json))
+        .toList()
+      ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+
+    final bool showInitialLoader =
+        !academicProvider.hasLoadedOnce && academicProvider.isSyncing && evaluations.isEmpty;
 
     return Scaffold(
       backgroundColor: bgColor,
       body: Column(
         children: [
           const HeaderBar(title: 'EduInsight AI'),
-          if (_isOfflineFallback)
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: Colors.amber.withValues(alpha: 0.15),
-              child: Row(
-                children: [
-                  const Icon(Icons.cloud_off_rounded, size: 16, color: Colors.orange),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Menampilkan data lokal/pratinjau (Backend offline).',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark ? Colors.orange[200] : Colors.orange[900],
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  InkWell(
-                    onTap: _loadEvaluations,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      child: Text(
-                        'Coba Lagi',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.blue,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _loadEvaluations,
@@ -291,7 +231,7 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
                   children: [
                     _buildDateFilter(),
                     const SizedBox(height: 28),
-                    if (_isLoading)
+                    if (showInitialLoader)
                       const Padding(
                         padding: EdgeInsets.only(top: 60),
                         child: Center(
@@ -299,7 +239,7 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
                         ),
                       )
                     else
-                      Column(children: _buildGroups()),
+                      Column(children: _buildGroups(evaluations)),
                     const SizedBox(height: 24),
                   ],
                 ),
@@ -412,11 +352,11 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
   }
 
   // Menyusun grup tanggal yang cocok dengan filter
-  List<Widget> _buildGroups() {
+  List<Widget> _buildGroups(List<AiDateGroup> evaluations) {
     final List<Widget> hasil = [];
 
     // Urutkan selalu dari yang terbaru (paling atas) ke yang terlama (paling bawah)
-    final sortedData = List<AiDateGroup>.from(_evaluations)
+    final sortedData = List<AiDateGroup>.from(evaluations)
       ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
 
     final filteredData = sortedData.where((g) {

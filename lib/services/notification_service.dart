@@ -117,7 +117,7 @@ class EduNotification {
     DateTime time;
     try {
       time = json['createdAt'] != null
-          ? DateTime.parse(json['createdAt'].toString())
+          ? DateTime.parse(json['createdAt'].toString()).toLocal()
           : DateTime.now();
     } catch (_) {
       time = DateTime.now();
@@ -292,19 +292,27 @@ class NotificationService {
     unreadCount.value = 0;
   }
 
-  /// Ambil notifikasi dari database backend
+  /// Ambil notifikasi dari database backend (hanya jika user memiliki token login)
   static Future<void> fetchNotificationsFromBackend() async {
+    final authToken = await store.getToken();
+    if (authToken == null || authToken.isEmpty) {
+      return;
+    }
+
     for (final base in _baseUrls) {
       try {
-        final authToken = await store.getToken();
         final res = await http.get(
           Uri.parse('$base/notifications'),
           headers: {
             'Content-Type': 'application/json',
-            if (authToken != null && authToken.isNotEmpty)
-              'Authorization': 'Bearer $authToken',
+            'Authorization': 'Bearer $authToken',
           },
-        ).timeout(const Duration(seconds: 4));
+        ).timeout(const Duration(seconds: 8));
+
+        if (res.statusCode == 401) {
+          clearHistory();
+          break;
+        }
 
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body);

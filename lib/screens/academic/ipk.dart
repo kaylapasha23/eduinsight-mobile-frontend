@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:fl_chart/fl_chart.dart';
-import '../../database/app_database.dart';
-import '../../services/academic_api_service.dart';
+import '../../providers/academic_provider.dart';
 import '../common_widgets.dart';
 import 'academic_widgets.dart';
 
@@ -34,61 +34,29 @@ class _IpkScreenState extends State<IpkScreen> {
   @override
   void initState() {
     super.initState();
-    _loadInitialData();
-    _refreshFromBackend();
-  }
-
-  Future<void> _loadInitialData() async {
-    try {
-      final cached = await AppDb.instance.getNilaiFromDrift();
-      if (cached.isNotEmpty && mounted) {
-        _applyData(cached);
-      } else {
-        _setDefaultData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<AcademicProvider>(context, listen: false).syncAll();
       }
-    } catch (_) {
-      _setDefaultData();
-    }
-  }
-
-  Future<void> _refreshFromBackend() async {
-    try {
-      final liveNilai = await AcademicApiService.fetchNilaiSemester();
-      if (liveNilai != null && liveNilai.isNotEmpty && mounted) {
-        _applyData(liveNilai);
-        return;
-      }
-    } catch (_) {}
-
-    try {
-      final cached = await AppDb.instance.getNilaiFromDrift();
-      if (cached.isNotEmpty && mounted) {
-        _applyData(cached);
-      }
-    } catch (_) {}
-  }
-
-  void _setDefaultData() {
-    setState(() {
-      _ipkKumulatif = 0.0;
-      _chartSpots = [
-        const FlSpot(1, 0.00),
-      ];
-      _listIpk = [
-        const SemesterIpk(semester: 'Semester 1', label: 'Smt 1', ipk: '0.00', value: 0.00),
-        const SemesterIpk(semester: 'Semester 2', label: 'Smt 2', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 3', label: 'Smt 3', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 4', label: 'Smt 4', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 5', label: 'Smt 5', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 6', label: 'Smt 6', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 7', label: 'Smt 7', ipk: '-', value: null),
-        const SemesterIpk(semester: 'Semester 8', label: 'Smt 8', ipk: '-', value: null),
-      ];
     });
   }
 
-  void _applyData(List<Map<String, dynamic>> rawList) {
-    if (rawList.isEmpty) return;
+  void _syncLocalFromRaw(List<Map<String, dynamic>> rawList) {
+    if (rawList.isEmpty) {
+      _ipkKumulatif = 0.0;
+      _chartSpots = const [FlSpot(1, 0.00)];
+      _listIpk = const [
+        SemesterIpk(semester: 'Semester 1', label: 'Smt 1', ipk: '0.00', value: 0.00),
+        SemesterIpk(semester: 'Semester 2', label: 'Smt 2', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 3', label: 'Smt 3', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 4', label: 'Smt 4', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 5', label: 'Smt 5', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 6', label: 'Smt 6', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 7', label: 'Smt 7', ipk: '-', value: null),
+        SemesterIpk(semester: 'Semester 8', label: 'Smt 8', ipk: '-', value: null),
+      ];
+      return;
+    }
 
     final firstItem = rawList.first;
     final double latestIps = (firstItem['ips'] as num?)?.toDouble() ?? 0.0;
@@ -130,16 +98,17 @@ class _IpkScreenState extends State<IpkScreen> {
       spots.add(FlSpot(1, latestIps.clamp(0.0, 4.0)));
     }
 
-    setState(() {
-      _ipkKumulatif = latestIps;
-      _listIpk = items;
-      _chartSpots = spots;
-    });
+    _ipkKumulatif = latestIps;
+    _listIpk = items;
+    _chartSpots = spots;
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final academicProvider = Provider.of<AcademicProvider>(context);
+    _syncLocalFromRaw(academicProvider.nilaiSemester);
+
     final bgColor = isDark ? const Color(0xFF1E222A) : const Color(0xFFF7F9FC);
     final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final cardBg = isDark ? const Color(0xFF282D37) : Colors.white;

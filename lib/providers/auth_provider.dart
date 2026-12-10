@@ -18,16 +18,16 @@ class AuthProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   Map<String, dynamic>? get user => _user;
   String? get token => _token;
-  String get userName => _user?['name'] as String? ?? 'Brooke Everly';
-  String get userEmail => _user?['email'] as String? ?? 'brookeverly17@eduinsight.student.ac.id';
+  String get userName => _user?['name'] as String? ?? 'Mahasiswa';
+  String get userEmail => _user?['email'] as String? ?? '';
   String get userRole => _user?['role'] as String? ?? 'mahasiswa';
-  String get userNim => _user?['nim'] as String? ?? '254076512225017';
+  String get userNim => _user?['nim'] as String? ?? '-';
   String get userProdi => _user?['prodi'] as String? ?? 'Teknik Informatika';
   String get userFakultas => _user?['fakultas'] as String? ?? 'Ilmu Komputer';
   String get userAngkatan => _user?['angkatan'] as String? ?? '2026';
   int get userSemester => _user?['semester'] as int? ?? 1;
 
-  /// Inisialisasi — cek apakah sudah ada token tersimpan
+  /// Inisialisasi — cek apakah sudah ada token tersimpan dan masih valid (belum kedaluwarsa)
   Future<void> init() async {
     _isLoading = true;
     notifyListeners();
@@ -37,6 +37,23 @@ class AuthProvider extends ChangeNotifier {
       _isLoggedIn = true;
       _user = await AuthService.getUser();
       _token = await AuthService.getToken();
+      if (_user == null) {
+        // Ambil ulang profil dari server jika user JSON lokal sempat hilang
+        final prof = await AuthService.getProfile();
+        if (prof['success'] == true && prof['data'] is Map) {
+          _user = Map<String, dynamic>.from(prof['data']);
+        } else {
+          await _clearLocalUserCaches();
+          await clearToken();
+          _isLoggedIn = false;
+          _token = null;
+        }
+      }
+    } else {
+      await _clearLocalUserCaches();
+      _isLoggedIn = false;
+      _user = null;
+      _token = null;
     }
 
     _isLoading = false;

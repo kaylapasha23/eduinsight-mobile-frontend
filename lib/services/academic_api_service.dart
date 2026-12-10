@@ -21,6 +21,9 @@ class AcademicApiService {
 
   static String? _cachedWorkingBase;
 
+  /// Callback opsional ketika server menolak token (401) karena sesi kedaluwarsa
+  static VoidCallback? onSessionExpired;
+
   static Future<http.Response?> _getWithFallback(
     String endpoint, {
     Map<String, String>? headers,
@@ -37,6 +40,11 @@ class AcademicApiService {
         if (res.statusCode == 200) {
           _cachedWorkingBase = base;
           return res;
+        }
+        if (res.statusCode == 401) {
+          // Token kedaluwarsa/tidak valid — jangan fallback ke server lokal atau campur data
+          onSessionExpired?.call();
+          return null;
         }
       } catch (_) {
         // Coba port/host berikutnya

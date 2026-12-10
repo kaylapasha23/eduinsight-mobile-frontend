@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../database/app_database.dart';
-import '../../services/academic_api_service.dart';
+import 'package:provider/provider.dart';
+import '../../providers/academic_provider.dart';
 import '../common_widgets.dart';
 import 'academic_widgets.dart';
 class NilaiMatkul {
@@ -70,45 +70,20 @@ class NilaiScreen extends StatefulWidget {
 }
 
 class _NilaiScreenState extends State<NilaiScreen> {
-  List<NilaiSemester> _listNilai = List.from(dataNilai);
-  List<ListItem> _dropdownItems = List.from(pilihanSemester);
-  late ListItem _selected;
+  int _selectedIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _selected = _dropdownItems.first;
-    _loadFromDriftOrSeed();
-    _refreshFromBackend();
-  }
-
-  Future<void> _loadFromDriftOrSeed() async {
-    try {
-      final cached = await AppDb.instance.getNilaiFromDrift();
-      if (cached.isNotEmpty) {
-        _applyCachedData(cached);
-      } else {
-        final seedList = dataNilai.map((s) => {
-          'judul': s.judul,
-          'tahunAjaran': s.tahunAjaran,
-          'ips': s.ips,
-          'totalSks': s.totalSks,
-          'matkul': s.matkul.map((m) => {
-            'nomor': m.nomor,
-            'nama': m.nama,
-            'kode': m.kode,
-            'sks': m.sks,
-            'grade': m.grade,
-            'score': m.score,
-          }).toList(),
-        }).toList();
-        await AppDb.instance.saveNilaiToDrift(seedList);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<AcademicProvider>(context, listen: false).syncAll();
       }
-    } catch (_) {}
+    });
   }
 
-  void _applyCachedData(List<Map<String, dynamic>> cached) {
-    final List<NilaiSemester> parsed = cached.map((c) {
+  List<NilaiSemester> _parseNilai(List<Map<String, dynamic>> raw) {
+    return raw.map((c) {
       final matkulList = (c['matkul'] as List? ?? []).map((m) {
         return NilaiMatkul(
           nomor: m['nomor'] ?? 0,
@@ -128,50 +103,48 @@ class _NilaiScreenState extends State<NilaiScreen> {
         matkul: matkulList,
       );
     }).toList();
-
-    if (parsed.isNotEmpty && mounted) {
-      setState(() {
-        _listNilai = parsed;
-        _dropdownItems = List.generate(
-          parsed.length,
-          (i) => ListItem(
-            value: i,
-            name: parsed[i].judul,
-          ),
-        );
-        if (_selected.value >= parsed.length) {
-          _selected = _dropdownItems.first;
-        } else {
-          _selected = _dropdownItems[_selected.value];
-        }
-      });
-    }
   }
 
   Future<void> _refreshFromBackend() async {
-    try {
-      final liveNilai = await AcademicApiService.fetchNilaiSemester();
-      if (liveNilai != null && liveNilai.isNotEmpty && mounted) {
-        _applyCachedData(liveNilai);
-        return;
-      }
-    } catch (_) {}
-
-    final cached = await AppDb.instance.getNilaiFromDrift();
-    if (cached.isNotEmpty && mounted) {
-      _applyCachedData(cached);
-    }
+    await Provider.of<AcademicProvider>(context, listen: false).syncAll(force: true);
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final academicProvider = Provider.of<AcademicProvider>(context);
     final bgColor = isDark ? const Color(0xFF1E222A) : const Color(0xFFF7F9FC);
     final titleColor = isDark ? Colors.white : const Color(0xFF0F172A);
     final cardBg = isDark ? const Color(0xFF282D37) : Colors.white;
 
-    final safeIndex = _selected.value.clamp(0, _listNilai.isNotEmpty ? _listNilai.length - 1 : 0);
-    NilaiSemester smt = _listNilai.isNotEmpty ? _listNilai[safeIndex] : dataNilai[0];
+    final List<NilaiSemester> listNilai = academicProvider.nilaiSemester.isNotEmpty
+        ? _parseNilai(academicProvider.nilaiSemester)
+        : [
+            NilaiSemester(
+              judul: 'Semester Satu',
+              tahunAjaran: 'Ganjil Tahun Ajaran 2026/2027',
+              ips: 0.0,
+              totalSks: 33,
+              matkul: dataNilai.first.matkul
+                  .map((m) => NilaiMatkul(
+                        nomor: m.nomor,
+                        nama: m.nama,
+                        kode: m.kode,
+                        sks: m.sks,
+                        grade: '-',
+                      ))
+                  .toList(),
+            ),
+          ];
+
+    final List<ListItem> dropdownItems = List.generate(
+      listNilai.length,
+      (i) => ListItem(value: i, name: listNilai[i].judul),
+    );
+
+    final safeIndex = _selectedIndex.clamp(0, listNilai.length - 1);
+    final ListItem selectedItem = dropdownItems[safeIndex];
+    final NilaiSemester smt = listNilai[safeIndex];
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -189,12 +162,12 @@ class _NilaiScreenState extends State<NilaiScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   YellowDropdown(
-                    items: _dropdownItems,
-                    selectedItem: _selected,
+                    items: dropdownItems,
+                    selectedItem: selectedItem,
                     onChanged: (ListItem? value) {
                       if (value != null) {
                         setState(() {
-                          _selected = value;
+                          _selectedIndex = value.value;
                         });
                       }
                     },

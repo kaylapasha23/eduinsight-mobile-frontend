@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
+import '../providers/academic_provider.dart';
 import '../services/notification_service.dart';
 import 'notifications/notification_screen.dart';
 import 'beranda/home_screen.dart';
@@ -87,7 +88,10 @@ class HeaderBar extends StatelessWidget {
                           Provider.of<AuthProvider>(context, listen: false);
                       final kelasProvider =
                           Provider.of<KelasProvider>(context, listen: false);
+                      final academicProvider =
+                          Provider.of<AcademicProvider>(context, listen: false);
                       try {
+                        academicProvider.clear();
                         await authProvider.logout();
                         await kelasProvider.resetForUser(resync: false);
                       } catch (_) {}

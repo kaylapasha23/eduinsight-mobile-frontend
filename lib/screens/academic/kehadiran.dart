@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import '../../database/app_database.dart';
-import '../../services/academic_api_service.dart';
+import 'package:provider/provider.dart';
+import '../../providers/academic_provider.dart';
 import '../common_widgets.dart';
 import 'academic_widgets.dart';
 class Pertemuan {
@@ -68,50 +68,24 @@ class KehadiranScreen extends StatefulWidget {
 }
 
 class _KehadiranScreenState extends State<KehadiranScreen> {
-  List<MataKuliahHadir> _listMatkul = List.from(dataKehadiran);
-  List<ListItem> _dropdownItems = List.from(pilihanMatkul);
-  late ListItem _selected;
+  String? _selectedCourseName;
 
   @override
   void initState() {
     super.initState();
-    if (widget.initialCourse != null && widget.initialCourse!.isNotEmpty) {
-      final idx = _dropdownItems.indexWhere((it) =>
-          it.name.toLowerCase().contains(widget.initialCourse!.toLowerCase()) ||
-          widget.initialCourse!.toLowerCase().contains(it.name.toLowerCase()));
-      _selected = idx != -1 ? _dropdownItems[idx] : _dropdownItems.first;
-    } else {
-      _selected = _dropdownItems.first;
-    }
-    _loadFromDriftOrSeed();
-    _refreshFromBackend();
-  }
-
-  Future<void> _loadFromDriftOrSeed() async {
-    try {
-      final cached = await AppDb.instance.getKehadiranFromDrift();
-      if (cached.isNotEmpty) {
-        _applyCachedData(cached);
-      } else {
-        final seedList = dataKehadiran.map((mk) => {
-          'nama': mk.nama,
-          'jadwal': mk.jadwal,
-          'riwayat': mk.riwayat.map((p) => {
-            'nomor': p.nomor,
-            'topik': p.topik,
-            'tanggal': p.tanggal,
-            'status': p.status,
-          }).toList(),
-        }).toList();
-        await AppDb.instance.saveKehadiranToDrift(seedList);
+    _selectedCourseName = widget.initialCourse;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        Provider.of<AcademicProvider>(context, listen: false).syncAll();
       }
-    } catch (_) {}
+    });
   }
 
-  void _applyCachedData(List<Map<String, dynamic>> cached) {
-    final List<MataKuliahHadir> parsed = cached.map((c) {
+  List<MataKuliahHadir> _parseCourses(List<Map<String, dynamic>> raw) {
+    return raw.map((c) {
       final riwayatList = (c['riwayat'] as List? ?? []).map((r) {
-        final hasData = r['hasData'] == true || (r['status'] != null && r['status'].toString().isNotEmpty);
+        final hasData = r['hasData'] == true ||
+            (r['status'] != null && r['status'].toString().isNotEmpty);
         return Pertemuan(
           nomor: r['nomor'] ?? 0,
           topik: 'Pertemuan ${r['nomor'] ?? 0}',
@@ -127,47 +101,10 @@ class _KehadiranScreenState extends State<KehadiranScreen> {
         riwayat: riwayatList,
       );
     }).toList();
-
-    if (parsed.isNotEmpty && mounted) {
-      setState(() {
-        _listMatkul = parsed;
-        _dropdownItems = List.generate(
-          parsed.length,
-          (i) => ListItem(value: i, name: parsed[i].nama),
-        );
-        if (widget.initialCourse != null && widget.initialCourse!.isNotEmpty) {
-          final idx = _dropdownItems.indexWhere((it) =>
-              it.name.toLowerCase().contains(widget.initialCourse!.toLowerCase()) ||
-              widget.initialCourse!.toLowerCase().contains(it.name.toLowerCase()));
-          if (idx != -1) {
-            _selected = _dropdownItems[idx];
-          } else if (_selected.value >= parsed.length) {
-            _selected = _dropdownItems.first;
-          } else {
-            _selected = _dropdownItems[_selected.value];
-          }
-        } else if (_selected.value >= parsed.length) {
-          _selected = _dropdownItems.first;
-        } else {
-          _selected = _dropdownItems[_selected.value];
-        }
-      });
-    }
   }
 
   Future<void> _refreshFromBackend() async {
-    try {
-      final liveCourses = await AcademicApiService.fetchKehadiranCourses();
-      if (liveCourses != null && liveCourses.isNotEmpty && mounted) {
-        _applyCachedData(liveCourses);
-        return;
-      }
-    } catch (_) {}
-
-    final cached = await AppDb.instance.getKehadiranFromDrift();
-    if (cached.isNotEmpty && mounted) {
-      _applyCachedData(cached);
-    }
+    await Provider.of<AcademicProvider>(context, listen: false).syncAll(force: true);
   }
 
   int _hitung(MataKuliahHadir mk, String status) {
@@ -183,6 +120,7 @@ class _KehadiranScreenState extends State<KehadiranScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final academicProvider = Provider.of<AcademicProvider>(context);
 
     final bgColor = isDark
         ? const Color(0xFF1E222A)
@@ -196,8 +134,27 @@ class _KehadiranScreenState extends State<KehadiranScreen> {
         ? const Color(0xFF282D37)
         : Colors.white;
 
-    final safeIndex = _selected.value.clamp(0, _listMatkul.isNotEmpty ? _listMatkul.length - 1 : 0);
-    MataKuliahHadir mk = _listMatkul.isNotEmpty ? _listMatkul[safeIndex] : dataKehadiran[0];
+    final List<MataKuliahHadir> listMatkul = academicProvider.kehadiranCourses.isNotEmpty
+        ? _parseCourses(academicProvider.kehadiranCourses)
+        : dataKehadiran;
+
+    final List<ListItem> dropdownItems = List.generate(
+      listMatkul.length,
+      (i) => ListItem(value: i, name: listMatkul[i].nama),
+    );
+
+    int selectedIndex = 0;
+    if (_selectedCourseName != null && _selectedCourseName!.isNotEmpty) {
+      final q = _selectedCourseName!.toLowerCase();
+      final idx = dropdownItems.indexWhere((it) =>
+          it.name.toLowerCase() == q ||
+          it.name.toLowerCase().contains(q) ||
+          q.contains(it.name.toLowerCase()));
+      if (idx != -1) selectedIndex = idx;
+    }
+
+    final ListItem selectedItem = dropdownItems[selectedIndex];
+    final MataKuliahHadir mk = listMatkul[selectedIndex];
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -218,12 +175,12 @@ class _KehadiranScreenState extends State<KehadiranScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   YellowDropdown(
-                    items: _dropdownItems,
-                    selectedItem: _selected,
+                    items: dropdownItems,
+                    selectedItem: selectedItem,
                     onChanged: (ListItem? value) {
                       if (value != null) {
                         setState(() {
-                          _selected = value;
+                          _selectedCourseName = value.name;
                         });
                       }
                     },

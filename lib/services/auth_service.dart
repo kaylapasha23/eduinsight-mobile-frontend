@@ -305,9 +305,32 @@ class AuthService {
     await prefs.remove(_tokenKey); // bersihkan jika ada token lama
   }
 
-  /// Cek apakah user sedang login
+  /// Cek secara lokal apakah token JWT sudah kedaluwarsa berdasarkan klaim `exp`
+  static bool isTokenExpired(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return true;
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+      if (payload is Map && payload['exp'] is num) {
+        final expSeconds = (payload['exp'] as num).toInt();
+        final nowSeconds = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        return nowSeconds >= (expSeconds - 30);
+      }
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Cek apakah user sedang login dengan token yang masih valid (belum kedaluwarsa)
   static Future<bool> isLoggedIn() async {
     final token = await getToken();
-    return token != null && token.isNotEmpty;
+    if (token == null || token.isEmpty) return false;
+    if (isTokenExpired(token)) {
+      await _clearSession();
+      return false;
+    }
+    return true;
   }
 }

@@ -86,21 +86,75 @@ class KelasProvider extends ChangeNotifier {
 
   static String keyOf(TaskItem t) => '${t.className}|${t.title}';
 
+  /// Parse tanggal & jam tenggat tugas dari `rawDeadline` atau `status` (mis. "2026-11-28 (23:59 WIB)")
+  static DateTime? parseTaskDeadline(TaskItem t) {
+    final candidates = [t.rawDeadline ?? '', t.status];
+    for (final raw in candidates) {
+      final text = raw.trim();
+      if (text.isEmpty) continue;
+
+      // 1. Format ISO lengkap dengan waktu (YYYY-MM-DDTHH:mm:ss...)
+      if (text.contains('T')) {
+        final iso = DateTime.tryParse(text);
+        if (iso != null) return iso.toLocal();
+      }
+
+      // 2. Format tanggal YYYY-MM-DD (opsional diikuti jam HH:mm atau HH.mm)
+      final dateMatch = RegExp(r'(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(text);
+      if (dateMatch != null) {
+        final y = int.parse(dateMatch.group(1)!);
+        final m = int.parse(dateMatch.group(2)!);
+        final d = int.parse(dateMatch.group(3)!);
+
+        int hour = 23;
+        int minute = 59;
+        final timeMatch = RegExp(r'(\d{1,2})[:.](\d{2})').firstMatch(text.substring(dateMatch.end));
+        if (timeMatch != null) {
+          hour = (int.tryParse(timeMatch.group(1)!) ?? 23).clamp(0, 23);
+          minute = (int.tryParse(timeMatch.group(2)!) ?? 59).clamp(0, 59);
+        }
+        return DateTime(y, m, d, hour, minute, 59);
+      }
+    }
+    return null;
+  }
+
+  /// Apakah tenggat tugas ini sudah terlewat dibandingkan waktu sekarang?
+  static bool isTaskPastDeadline(TaskItem t) {
+    final dt = parseTaskDeadline(t);
+    if (dt != null) {
+      return DateTime.now().isAfter(dt);
+    }
+    return t.isDefaultPastDeadline;
+  }
+
   TaskStatus statusOf(String key) {
     if (isCompleted(key)) return TaskStatus.selesai;
     if (isLate(key)) return TaskStatus.terlambat;
     return TaskStatus.segera;
   }
 
-  List<TaskItem> tasksByStatus(TaskStatus s) =>
-      allTasks.where((t) => statusOf(keyOf(t)) == s).toList();
+  List<TaskItem> tasksByStatus(TaskStatus s) {
+    final list = allTasks.where((t) => statusOf(keyOf(t)) == s).toList();
+    // Urutkan berdasarkan deadline paling dekat di atas
+    list.sort((a, b) {
+      final da = parseTaskDeadline(a);
+      final db = parseTaskDeadline(b);
+      if (da == null && db == null) return 0;
+      if (da == null) return 1;
+      if (db == null) return -1;
+      return da.compareTo(db);
+    });
+    return list;
+  }
 
   int countByStatus(TaskStatus s) => tasksByStatus(s).length;
 
-  /// Tugas "Segera" berikutnya untuk satu mata kuliah (null kalau tidak ada)
+  /// Tugas "Segera" berikutnya (paling dekat deadlinenya) untuk satu mata kuliah
   TaskItem? nextTaskFor(String className) {
-    for (final t in allTasks) {
-      if (t.className == className && statusOf(keyOf(t)) == TaskStatus.segera) {
+    final segera = tasksByStatus(TaskStatus.segera);
+    for (final t in segera) {
+      if (t.className == className) {
         return t;
       }
     }
@@ -234,6 +288,14 @@ class KelasProvider extends ChangeNotifier {
               _files.remove(key);
               _fileUrls.remove(key);
             }
+
+            // Cek otomatis: jika tenggat tugas sudah lewat dan belum dikumpulkan/mark as done -> masukkan ke Terlambat
+            final matchedTask = _dynamicTasks.where((t) => keyOf(t) == key).firstOrNull;
+            if (matchedTask != null && isTaskPastDeadline(matchedTask)) {
+              _lateTasks.add(key);
+            } else {
+              _lateTasks.remove(key);
+            }
           }
         }
         _persist();
@@ -363,7 +425,17 @@ class KelasProvider extends ChangeNotifier {
   Set<String> get completedKeys => {..._initiallyCompleted, ..._userCompleted};
 
   bool isCompleted(String key) => completedKeys.contains(key);
-  bool isLate(String key) => _lateTasks.contains(key);
+
+  bool isLate(String key) {
+    if (isCompleted(key)) return false;
+    if (_lateTasks.contains(key)) return true;
+    for (final t in _dynamicTasks) {
+      if (keyOf(t) == key && isTaskPastDeadline(t)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// Daftar dokumen untuk ditampilkan.
   /// Tugas bawaan yang sudah selesai memakai nama contoh.

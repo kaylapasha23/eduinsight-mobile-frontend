@@ -5,6 +5,7 @@ import '../academic/ipk.dart';
 import '../academic/nilai.dart';
 import 'modern_ranking_card.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/academic_provider.dart';
 
 const Color kAvatarGrey = Color.fromRGBO(110, 117, 134, 1);
 
@@ -124,6 +125,7 @@ class ProfileScreen extends StatelessWidget {
     bool isDark,
     Color cardBg,
   ) {
+    final academicProvider = Provider.of<AcademicProvider>(context);
     return Row(
       children: [
         // Menu IPK / Transkrip
@@ -196,7 +198,7 @@ class ProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '0.00',
+                    academicProvider.ips.toStringAsFixed(2),
                     style: TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
