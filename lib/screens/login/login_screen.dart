@@ -63,7 +63,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await Future.wait([
           kelasProvider.resetForUser(resync: true),
           academicProvider.syncAll(force: true),
-        ]).timeout(const Duration(seconds: 6));
+        ]).timeout(const Duration(seconds: 10));
       } catch (_) {}
 
       if (mounted) {

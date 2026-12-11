@@ -16,6 +16,7 @@ class KelasProvider extends ChangeNotifier {
   static const _prefFiles = 'kelas_files_json';
   static const _prefLinks = 'kelas_links_json';
   static const _prefCancelled = 'kelas_cancelled';
+  static const _prefDynamicTasks = 'kelas_dynamic_tasks_v1';
 
   /// Pemisah beberapa nama file saat disimpan ke kolom file_name SQLite
   static const _sep = '||';
@@ -186,6 +187,7 @@ class KelasProvider extends ChangeNotifier {
       await prefs.remove(_prefFiles);
       await prefs.remove(_prefLinks);
       await prefs.remove(_prefCancelled);
+      await prefs.remove(_prefDynamicTasks);
     } catch (_) {}
 
     await AppDb.instance.clearAllUserCaches();
@@ -298,6 +300,11 @@ class KelasProvider extends ChangeNotifier {
             }
           }
         }
+        // Simpan snapshot daftar tugas agar saat aplikasi baru dibuka langsung tampil instan
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_prefDynamicTasks, jsonEncode(list));
+        } catch (_) {}
         _persist();
       }
     } catch (_) {
@@ -306,6 +313,12 @@ class KelasProvider extends ChangeNotifier {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  /// Muat instan snapshot daftar tugas dari SharedPreferences (untuk SplashScreen cold-start)
+  Future<void> hydrateLocalCache() async {
+    if (_dynamicTasks.isNotEmpty) return;
+    await _loadPersistedState();
   }
 
   /// Load persisted state dari SQLite Drift dan SharedPreferences
@@ -344,6 +357,49 @@ class KelasProvider extends ChangeNotifier {
             final link = v?.toString().trim() ?? '';
             if (link.isNotEmpty) _links[k.toString()] = link;
           });
+        }
+      } catch (_) {}
+    }
+
+    // Muat snapshot daftar tugas terakhir agar Beranda & Tugas tampil instan (0ms delay) saat cold-start
+    final rawTasks = prefs.getString(_prefDynamicTasks);
+    if (rawTasks != null && rawTasks.isNotEmpty && _dynamicTasks.isEmpty) {
+      try {
+        final decoded = jsonDecode(rawTasks);
+        if (decoded is List) {
+          _dynamicTasks = decoded.map((e) {
+            final item = Map<String, dynamic>.from(e as Map);
+            final title = item['title']?.toString() ?? 'Tugas';
+            final className = item['class_name']?.toString() ?? 'Mata Kuliah';
+            final deadline = item['deadline_text']?.toString() ?? 'Hari ini, 23.59';
+            final category = item['category']?.toString() ?? 'segera';
+            final bool isGraded = item['is_graded'] == true || item['isGraded'] == true;
+            final num? score = item['score'] ?? item['nilai'];
+            final String? id = item['id']?.toString();
+            final String? attachmentName = item['attachment_name']?.toString() ??
+                item['lampiran_nama']?.toString() ??
+                item['lampiran']?.toString();
+            final String? attachmentUrl = item['attachment_url']?.toString() ??
+                item['lampiran_url']?.toString() ??
+                item['lampiranUrl']?.toString();
+            final String? rawDeadline = item['deadline']?.toString() ??
+                item['dueDate']?.toString() ??
+                item['deadline_text']?.toString();
+
+            return TaskItem(
+              title,
+              className,
+              deadline,
+              className,
+              isDefaultPastDeadline: category == 'selesai' || category == 'terlambat',
+              isGraded: isGraded,
+              score: score,
+              id: id,
+              attachmentName: attachmentName,
+              attachmentUrl: attachmentUrl,
+              rawDeadline: rawDeadline,
+            );
+          }).toList();
         }
       } catch (_) {}
     }

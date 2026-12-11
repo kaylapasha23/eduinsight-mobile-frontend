@@ -29,7 +29,18 @@ class IpkScreen extends StatefulWidget {
 class _IpkScreenState extends State<IpkScreen> {
   double _ipkKumulatif = 0.0;
   List<SemesterIpk> _listIpk = [];
-  List<FlSpot> _chartSpots = [];
+  List<FlSpot> _ipkSpots = const [
+    FlSpot(1, 0.00),
+    FlSpot(2, 0.00),
+    FlSpot(3, 0.00),
+    FlSpot(4, 0.00),
+  ];
+  List<FlSpot> _ipsSpots = const [
+    FlSpot(1, 0.00),
+    FlSpot(2, 0.00),
+    FlSpot(3, 0.00),
+    FlSpot(4, 0.00),
+  ];
 
   @override
   void initState() {
@@ -44,7 +55,18 @@ class _IpkScreenState extends State<IpkScreen> {
   void _syncLocalFromRaw(List<Map<String, dynamic>> rawList) {
     if (rawList.isEmpty) {
       _ipkKumulatif = 0.0;
-      _chartSpots = const [FlSpot(1, 0.00)];
+      _ipkSpots = const [
+        FlSpot(1, 0.00),
+        FlSpot(2, 0.00),
+        FlSpot(3, 0.00),
+        FlSpot(4, 0.00),
+      ];
+      _ipsSpots = const [
+        FlSpot(1, 0.00),
+        FlSpot(2, 0.00),
+        FlSpot(3, 0.00),
+        FlSpot(4, 0.00),
+      ];
       _listIpk = const [
         SemesterIpk(semester: 'Semester 1', label: 'Smt 1', ipk: '0.00', value: 0.00),
         SemesterIpk(semester: 'Semester 2', label: 'Smt 2', ipk: '-', value: null),
@@ -58,17 +80,22 @@ class _IpkScreenState extends State<IpkScreen> {
       return;
     }
 
-    final firstItem = rawList.first;
-    final double latestIps = (firstItem['ips'] as num?)?.toDouble() ?? 0.0;
-
     final List<SemesterIpk> items = [];
-    final List<FlSpot> spots = [];
+    final List<FlSpot> ipsSpots = [];
+    final List<FlSpot> ipkSpots = [];
+
+    double runningSum = 0.0;
+    int runningCount = 0;
 
     for (int i = 0; i < 8; i++) {
       final semNumber = i + 1;
       if (i < rawList.length) {
         final semData = rawList[i];
-        final val = (semData['ips'] as num?)?.toDouble() ?? 0.0;
+        final val = ((semData['ips'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 4.0).toDouble();
+        runningSum += val;
+        runningCount++;
+        final cumulativeIpk = (runningSum / runningCount).clamp(0.0, 4.0).toDouble();
+
         final title = semData['judul']?.toString().isNotEmpty == true
             ? semData['judul'].toString()
             : 'Semester $semNumber';
@@ -81,7 +108,10 @@ class _IpkScreenState extends State<IpkScreen> {
             value: val,
           ),
         );
-        spots.add(FlSpot(semNumber.toDouble(), val.clamp(0.0, 4.0)));
+        if (semNumber <= 4) {
+          ipsSpots.add(FlSpot(semNumber.toDouble(), val));
+          ipkSpots.add(FlSpot(semNumber.toDouble(), cumulativeIpk));
+        }
       } else {
         items.add(
           SemesterIpk(
@@ -91,16 +121,18 @@ class _IpkScreenState extends State<IpkScreen> {
             value: null,
           ),
         );
+        // Pastikan grafik Smt 1-4 selalu punya 4 titik agar kurva & area gradien tampil penuh
+        if (semNumber <= 4) {
+          ipsSpots.add(FlSpot(semNumber.toDouble(), 0.00));
+          ipkSpots.add(FlSpot(semNumber.toDouble(), 0.00));
+        }
       }
     }
 
-    if (spots.isEmpty) {
-      spots.add(FlSpot(1, latestIps.clamp(0.0, 4.0)));
-    }
-
-    _ipkKumulatif = latestIps;
+    _ipkKumulatif = runningCount > 0 ? (runningSum / runningCount) : 0.0;
     _listIpk = items;
-    _chartSpots = spots;
+    _ipsSpots = ipsSpots;
+    _ipkSpots = ipkSpots;
   }
 
   @override
@@ -130,14 +162,18 @@ class _IpkScreenState extends State<IpkScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Grafik Perkembangan IPK',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                          color: titleColor,
+                      Expanded(
+                        child: Text(
+                          'Grafik Perkembangan IPK & IPS',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: titleColor,
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
@@ -282,6 +318,31 @@ class _IpkScreenState extends State<IpkScreen> {
     );
   }
 
+  Widget _buildLegendDot(Color color, String label, bool isDark) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildModernChartCard(bool isDark, Color cardBg) {
     final Color axisTextColor =
         isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
@@ -290,7 +351,7 @@ class _IpkScreenState extends State<IpkScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(10, 20, 18, 16),
+      padding: const EdgeInsets.fromLTRB(10, 16, 18, 16),
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(22),
@@ -305,160 +366,202 @@ class _IpkScreenState extends State<IpkScreen> {
           ),
         ],
       ),
-      child: SizedBox(
-        height: 195,
-        child: LineChart(
-          LineChartData(
-            minX: 0.6,
-            maxX: 4.4,
-            minY: 0.0,
-            maxY: 4.0,
-            lineTouchData: LineTouchData(
-              handleBuiltInTouches: true,
-              touchTooltipData: LineTouchTooltipData(
-                getTooltipColor: (touchedSpot) =>
-                    isDark ? const Color(0xFF1E293B) : Colors.white,
-                tooltipBorder: BorderSide(
-                  color: isDark
-                      ? const Color(0xFF3B82F6)
-                      : const Color(0xFFCBD5E1),
-                  width: 1.5,
-                ),
-                tooltipPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                getTooltipItems: (List<LineBarSpot> touchedBarSpots) {
-                  return touchedBarSpots.map((barSpot) {
-                    final smt = barSpot.x.toInt();
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 10, bottom: 14),
+            child: Row(
+              children: [
+                _buildLegendDot(const Color(0xFF2563EB), 'IPK (Kumulatif)', isDark),
+                const SizedBox(width: 16),
+                _buildLegendDot(const Color(0xFF10B981), 'IPS (Semester)', isDark),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: 195,
+            child: LineChart(
+              LineChartData(
+                minX: 0.75,
+                maxX: 4.25,
+                minY: 0.0,
+                maxY: 4.0,
+                lineTouchData: LineTouchData(
+                  handleBuiltInTouches: true,
+                  touchTooltipData: LineTouchTooltipData(
+                    getTooltipColor: (touchedSpot) =>
+                        isDark ? const Color(0xFF1E293B) : Colors.white,
+                    tooltipBorder: BorderSide(
+                      color: isDark
+                          ? const Color(0xFF3B82F6)
+                          : const Color(0xFFCBD5E1),
+                      width: 1.5,
+                    ),
+                    tooltipPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    getTooltipItems: (List<LineBarSpot> touchedBarSpots) {
+                      return touchedBarSpots.map((barSpot) {
+                        final smt = barSpot.x.toInt();
+                        final isIpk = barSpot.barIndex == 0;
+                        final label = isIpk ? 'IPK' : 'IPS';
+                        final accent = isIpk
+                            ? const Color(0xFF2563EB)
+                            : const Color(0xFF10B981);
 
-                    return LineTooltipItem(
-                      'Semester $smt\n',
-                      TextStyle(
-                        color: isDark
-                            ? const Color(0xFF94A3B8)
-                            : const Color(0xFF64748B),
-                        fontWeight: FontWeight.w600,
-                        fontSize: 11,
-                      ),
-                      children: [
-                        TextSpan(
-                          text: barSpot.y.toStringAsFixed(2),
-                          style: TextStyle(
+                        return LineTooltipItem(
+                          isIpk ? 'Semester $smt\n' : '',
+                          TextStyle(
                             color: isDark
-                                ? Colors.white
-                                : const Color(0xFF0F172A),
-                            fontWeight: FontWeight.w900,
-                            fontSize: 15,
+                                ? const Color(0xFF94A3B8)
+                                : const Color(0xFF64748B),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
                           ),
-                        ),
-                      ],
-                    );
-                  }).toList();
-                },
-              ),
-            ),
-            gridData: FlGridData(
-              show: true,
-              drawVerticalLine: false,
-              horizontalInterval: 1.0,
-              getDrawingHorizontalLine: (val) {
-                return FlLine(color: gridColor, strokeWidth: 1);
-              },
-            ),
-            titlesData: FlTitlesData(
-              topTitles: const AxisTitles(
-                sideTitles: SideTitles(showTitles: false),
-              ),
-              rightTitles: const AxisTitles(
-                sideTitles: SideTitles(showTitles: false),
-              ),
-              leftTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 40,
-                  interval: 1.0,
-                  getTitlesWidget: (val, meta) {
-                    if (val < 0.0 || val > 4.0) {
-                      return const SizedBox.shrink();
-                    }
-
-                    return Text(
-                      val.toStringAsFixed(1),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: axisTextColor,
-                      ),
-                    );
+                          children: [
+                            TextSpan(
+                              text: '$label: ${barSpot.y.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                color: accent,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        );
+                      }).toList();
+                    },
+                  ),
+                ),
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  horizontalInterval: 1.0,
+                  getDrawingHorizontalLine: (val) {
+                    return FlLine(color: gridColor, strokeWidth: 1);
                   },
                 ),
-              ),
-              bottomTitles: AxisTitles(
-                sideTitles: SideTitles(
-                  showTitles: true,
-                  reservedSize: 32,
-                  interval: 1,
-                  getTitlesWidget: (val, meta) {
-                    final int index = val.toInt();
+                titlesData: FlTitlesData(
+                  topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false),
+                  ),
+                  leftTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 40,
+                      interval: 1.0,
+                      getTitlesWidget: (val, meta) {
+                        if (val < 0.0 || val > 4.0) {
+                          return const SizedBox.shrink();
+                        }
 
-                    if (val == index.toDouble() && index >= 1 && index <= 4) {
-                      return Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          'Smt $index',
+                        return Text(
+                          val.toStringAsFixed(1),
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 11,
                             fontWeight: FontWeight.w800,
                             color: axisTextColor,
                           ),
-                        ),
-                      );
-                    }
+                        );
+                      },
+                    ),
+                  ),
+                  bottomTitles: AxisTitles(
+                    sideTitles: SideTitles(
+                      showTitles: true,
+                      reservedSize: 32,
+                      interval: 1,
+                      getTitlesWidget: (val, meta) {
+                        final int index = val.toInt();
 
-                    return const SizedBox.shrink();
-                  },
-                ),
-              ),
-            ),
-            borderData: FlBorderData(show: false),
-            lineBarsData: [
-              LineChartBarData(
-                spots: _chartSpots.isNotEmpty ? _chartSpots : [const FlSpot(1, 0.00)],
-                isCurved: _chartSpots.length > 1,
-                curveSmoothness: 0.35,
-                color: const Color(0xFF2563EB),
-                barWidth: 3.5,
-                isStrokeCapRound: true,
-                belowBarData: BarAreaData(
-                  show: true,
-                  gradient: LinearGradient(
-                    colors: [
-                      const Color(0xFF2563EB).withValues(alpha: 0.3),
-                      const Color(0xFF2563EB).withValues(alpha: 0.0),
-                    ],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+                        if (val == index.toDouble() && index >= 1 && index <= 4) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              'Smt $index',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: axisTextColor,
+                              ),
+                            ),
+                          );
+                        }
+
+                        return const SizedBox.shrink();
+                      },
+                    ),
                   ),
                 ),
-                dotData: FlDotData(
-                  show: true,
-                  getDotPainter: (spot, percent, barData, index) {
-                    return FlDotCirclePainter(
-                      radius: 5,
-                      color: isDark
-                          ? const Color(0xFF2563EB)
-                          : Colors.white,
-                      strokeColor:
-                          isDark ? Colors.white : const Color(0xFF2563EB),
-                      strokeWidth: 2.5,
-                    );
-                  },
-                ),
+                borderData: FlBorderData(show: false),
+                lineBarsData: [
+                  // Garis 1: IPK Kumulatif (Biru)
+                  LineChartBarData(
+                    spots: _ipkSpots,
+                    isCurved: true,
+                    curveSmoothness: 0.3,
+                    preventCurveOverShooting: true,
+                    color: const Color(0xFF2563EB),
+                    barWidth: 3.5,
+                    isStrokeCapRound: true,
+                    belowBarData: BarAreaData(
+                      show: true,
+                      gradient: LinearGradient(
+                        colors: [
+                          const Color(0xFF2563EB).withValues(alpha: 0.28),
+                          const Color(0xFF2563EB).withValues(alpha: 0.0),
+                        ],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                    ),
+                    dotData: FlDotData(
+                      show: true,
+                      getDotPainter: (spot, percent, barData, index) {
+                        return FlDotCirclePainter(
+                          radius: 5,
+                          color: isDark
+                              ? const Color(0xFF2563EB)
+                              : Colors.white,
+                          strokeColor:
+                              isDark ? Colors.white : const Color(0xFF2563EB),
+                          strokeWidth: 2.5,
+                        );
+                      },
+                    ),
+                  ),
+                  // Garis 2: IPS Semester (Hijau Emerald, putus-putus agar tetap terlihat saat sama dengan IPK)
+                  LineChartBarData(
+                    spots: _ipsSpots,
+                    isCurved: true,
+                    curveSmoothness: 0.3,
+                    preventCurveOverShooting: true,
+                    color: const Color(0xFF10B981),
+                    barWidth: 2.5,
+                    dashArray: [6, 4],
+                    isStrokeCapRound: true,
+                    belowBarData: BarAreaData(show: false),
+                    dotData: FlDotData(
+                      show: true,
+                      getDotPainter: (spot, percent, barData, index) {
+                        return FlDotCirclePainter(
+                          radius: 3.5,
+                          color: const Color(0xFF10B981),
+                          strokeColor: isDark ? const Color(0xFF282D37) : Colors.white,
+                          strokeWidth: 1.5,
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

@@ -54,18 +54,36 @@ class _SplashScreenState extends State<SplashScreen>
     final kelasProvider = Provider.of<KelasProvider>(context, listen: false);
     final academicProvider = Provider.of<AcademicProvider>(context, listen: false);
 
-    // Jalankan animasi splash 2 detik secara paralel dengan cek sesi & preload data akademik
-    final minDelay = Future.delayed(const Duration(milliseconds: 2000));
+    // Animasi splash singkat 1.2 detik agar pembukaan aplikasi terasa cepat & responsif
+    final minDelay = Future.delayed(const Duration(milliseconds: 1200));
 
     await authProvider.init();
     if (authProvider.isLoggedIn) {
-      try {
-        await Future.wait([
-          minDelay,
-          academicProvider.syncAll(force: true),
-          kelasProvider.syncWithBackend(isSilent: true),
-        ]).timeout(const Duration(seconds: 4));
-      } catch (_) {}
+      // 1. Hydrate instan (< 30ms) dari snapshot lokal agar Beranda & semua tab langsung terisi penuh
+      await Future.wait([
+        academicProvider.hydrateLocalCache(),
+        kelasProvider.hydrateLocalCache(),
+      ]);
+
+      // 2. Jalankan refresh live dari Vercel di background secara paralel
+      final liveRefresh = Future.wait([
+        academicProvider.syncAll(force: true),
+        kelasProvider.syncWithBackend(isSilent: true),
+      ]);
+
+      if (academicProvider.hasCachedData || kelasProvider.dynamicTasks.isNotEmpty) {
+        // Cache sudah siap -> cukup tunggu animasi splash 1.2s, langsung masuk Beranda (0ms kosong!)
+        await minDelay;
+        // Biarkan liveRefresh lanjut di background tanpa menahan layar
+        liveRefresh.catchError((_) => <void>[]);
+      } else {
+        // Pertama kali buka tanpa cache -> tunggu liveRefresh (tahan cold-start Vercel hingga 7 detik)
+        try {
+          await Future.wait([minDelay, liveRefresh])
+              .timeout(const Duration(seconds: 7));
+        } catch (_) {}
+      }
+
       NotificationService.syncFcmTokenForCurrentUser();
       NotificationService.fetchNotificationsFromBackend();
     } else {
