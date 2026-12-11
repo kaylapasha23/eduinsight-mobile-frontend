@@ -31,6 +31,7 @@ class AiMessage {
 class AiDateGroup {
   final String? id;
   final String dateText;
+  final String timeText;
   final String lecturerName;
   final List<AiMessage> messages;
   final String? lecturerNote;
@@ -42,6 +43,7 @@ class AiDateGroup {
   AiDateGroup({
     this.id,
     required this.dateText,
+    required this.timeText,
     required this.lecturerName,
     required this.messages,
     this.lecturerNote,
@@ -53,6 +55,30 @@ class AiDateGroup {
 
   bool get hasLecturerNote =>
       lecturerNote != null && lecturerNote!.trim().isNotEmpty;
+
+  static DateTime? _parseIndonesianDateText(String text) {
+    const months = {
+      'januari': 1,
+      'februari': 2,
+      'maret': 3,
+      'april': 4,
+      'mei': 5,
+      'juni': 6,
+      'juli': 7,
+      'agustus': 8,
+      'september': 9,
+      'oktober': 10,
+      'november': 11,
+      'desember': 12,
+    };
+    final match = RegExp(r'(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})').firstMatch(text);
+    if (match == null) return null;
+    final day = int.tryParse(match.group(1)!);
+    final month = months[match.group(2)!.toLowerCase()];
+    final year = int.tryParse(match.group(3)!);
+    if (day == null || month == null || year == null) return null;
+    return DateTime(year, month, day);
+  }
 
   factory AiDateGroup.fromJson(Map<String, dynamic> json) {
     // 1. Parse messages
@@ -96,16 +122,42 @@ class AiDateGroup {
       }
     }
 
-    // 2. Parse DateTime
+    // 2. Parse DateTime ke waktu lokal WIB (.toLocal())
     DateTime dt = DateTime.now();
+    bool hasCreatedAt = false;
     if (json['createdAt'] != null) {
       final parsed = DateTime.tryParse(json['createdAt'].toString());
-      if (parsed != null) dt = parsed;
+      if (parsed != null) {
+        dt = parsed.toLocal();
+        hasCreatedAt = true;
+      }
     }
 
-    // 3. Tanggal tampilan
-    String dtText = json['dateText']?.toString() ?? '';
-    if (dtText.isEmpty) {
+    // 3. Tanggal tampilan & sinkronisasi untuk data lama yang pernah ter-upsert
+    String dtText = json['dateText']?.toString().trim() ?? '';
+    String timeStr = '';
+    if (hasCreatedAt) {
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
+      timeStr = '$hh:$mm WIB';
+    }
+
+    if (dtText.isNotEmpty) {
+      final parsedLabelDate = _parseIndonesianDateText(dtText);
+      if (parsedLabelDate != null &&
+          (parsedLabelDate.year != dt.year ||
+              parsedLabelDate.month != dt.month ||
+              parsedLabelDate.day != dt.day)) {
+        // Sinkronkan tanggal filter/urut dengan dateText jika record lama pernah ter-upsert
+        dt = DateTime(
+          parsedLabelDate.year,
+          parsedLabelDate.month,
+          parsedLabelDate.day,
+          dt.hour,
+          dt.minute,
+        );
+      }
+    } else {
       const List<String> namaBulan = [
         'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
         'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -127,6 +179,7 @@ class AiDateGroup {
     return AiDateGroup(
       id: json['id']?.toString(),
       dateText: dtText,
+      timeText: timeStr,
       lecturerName: json['lecturerName']?.toString() ?? 'Dosen Pengampu',
       messages: parsedMessages,
       lecturerNote: note,
@@ -478,18 +531,37 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            Text(
-              group.dateText,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0xFF82B1FF)
-                    : const Color(0xFF1A2B4A),
-                letterSpacing: 0.1,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.dateText,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF82B1FF)
+                          : const Color(0xFF1A2B4A),
+                      letterSpacing: 0.1,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (group.timeText.isNotEmpty)
+                    Text(
+                      group.timeText,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Colors.white54
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                ],
               ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             // Badge tipe evaluasi
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
