@@ -65,10 +65,10 @@ class HeaderBar extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      'Tagline Aplikasi',
+                      'Pahami Perkembangan Akademikmu.',
                       style: TextStyle(
                         color: subColor,
-                        fontSize: 13,
+                        fontSize: 10,
                         fontStyle: FontStyle.italic,
                       ),
                     ),
