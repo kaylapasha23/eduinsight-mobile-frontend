@@ -362,7 +362,7 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
                   Text(
                     _selectedDate != null
                         ? _formatDate(_selectedDate!)
-                        : 'Semua Tanggal',
+                        : '7 Hari Terakhir',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -412,14 +412,20 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
     final sortedData = List<AiDateGroup>.from(evaluations)
       ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
 
+    final now = DateTime.now();
+    final todayDate = DateTime(now.year, now.month, now.day);
+
     final filteredData = sortedData.where((g) {
       if (_selectedDate != null) {
+        // Jika user memilih tanggal/bulan/tahun spesifik via kalender -> tampilkan riwayat sesuai tanggal pilihan
         return g.dateTime.year == _selectedDate!.year &&
             g.dateTime.month == _selectedDate!.month &&
             g.dateTime.day == _selectedDate!.day;
       }
-      // Pada pilihan default 'Semua Tanggal', tampilkan seluruh riwayat evaluasi
-      return true;
+      // Mode default: tampilkan riwayat evaluasi 7 hari terakhir (hari ini s.d. 6 hari sebelumnya)
+      final targetDate = DateTime(g.dateTime.year, g.dateTime.month, g.dateTime.day);
+      final dayDiff = todayDate.difference(targetDate).inDays;
+      return dayDiff >= 0 && dayDiff < 7;
     }).toList();
 
     for (var g in filteredData) {
@@ -462,8 +468,8 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
               const SizedBox(height: 16),
               Text(
                 _selectedDate != null
-                    ? 'Tidak ada evaluasi pada tanggal ${_formatDate(_selectedDate!)}.'
-                    : 'Belum Ada Evaluasi dari Dosen',
+                    ? 'Tidak ada evaluasi pada ${_formatDate(_selectedDate!)}'
+                    : 'Belum Ada Evaluasi (7 Hari Terakhir)',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 16,
@@ -477,7 +483,9 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 24),
                 child: Text(
-                  'Dosen belum mengirimkan evaluasi atau catatan untuk Anda. Evaluasi AI dan catatan dosen akan muncul secara otomatis di sini setelah dosen mempublikasikannya.',
+                  _selectedDate != null
+                      ? 'Tidak ditemukan riwayat evaluasi pada tanggal tersebut. Coba pilih tanggal lain pada Filter Tanggal atau kembali ke 7 Hari Terakhir.'
+                      : 'Belum ada evaluasi baru dalam 7 hari terakhir. Gunakan Filter Tanggal di atas untuk melihat riwayat pada tanggal/bulan sebelumnya.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 13,
@@ -497,7 +505,7 @@ class _AiEvalutionScreenState extends State<AiEvalutionScreen> {
                   _loadEvaluations();
                 },
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Perbarui Data'),
+                label: Text(_selectedDate != null ? 'Kembali ke 7 Hari Terakhir' : 'Perbarui Data'),
                 style: TextButton.styleFrom(
                   foregroundColor: Colors.white,
                   backgroundColor: const Color(0xFF2563EB),
