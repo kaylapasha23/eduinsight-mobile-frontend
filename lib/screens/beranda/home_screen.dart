@@ -1317,8 +1317,7 @@ class _HomeScreenState extends State<HomeScreen> {
             lineBarsData: [
               LineChartBarData(
                 spots: chartSpots,
-                isCurved: true,
-                curveSmoothness: 0.35,
+                isCurved: false,
                 color: const Color(0xFF2563EB),
                 barWidth: 3.5,
                 isStrokeCapRound: true,

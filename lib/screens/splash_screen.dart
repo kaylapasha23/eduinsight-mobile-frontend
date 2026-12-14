@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/academic_provider.dart';
+import '../services/auth_service.dart';
 import 'academic/kelas/kelas_provider.dart';
 import '../services/notification_service.dart';
 
@@ -56,6 +57,9 @@ class _SplashScreenState extends State<SplashScreen>
 
     // Animasi splash singkat 1.2 detik agar pembukaan aplikasi terasa cepat & responsif
     final minDelay = Future.delayed(const Duration(milliseconds: 1200));
+
+    // Bangunkan server Vercel di background sedini mungkin agar login pertama langsung mulus
+    AuthService.warmUpBackend();
 
     await authProvider.init();
     if (authProvider.isLoggedIn) {

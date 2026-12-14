@@ -2,7 +2,6 @@
 import 'package:flutter/material.dart';
 import '../../common_widgets.dart';
 import '../academic_widgets.dart';
-import 'gabung_kelas_screen.dart';
 import 'kelas_provider.dart';
 import 'tugas_list_screen.dart';
 import 'detail_tugas_screen.dart';
@@ -110,13 +109,6 @@ const List<MatkulTugasItem> dataMatkulTugas = [
 class KelasScreen extends StatelessWidget {
   const KelasScreen({super.key});
 
-  void _bukaGabungMatkul(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => const GabungKelasScreen(),
-    );
-  }
-
   int _hitungJumlah(String type, KelasProvider kelas) {
     final availableTasks = kelas.dynamicTasks;
     final totalSelesai = availableTasks
@@ -150,34 +142,8 @@ class KelasScreen extends StatelessWidget {
       backgroundColor: bgColor,
       body: Column(
         children: [
-          BackHeaderBar(
+          const BackHeaderBar(
             title: 'Tugas Kuliah',
-            trailing: TextButton.icon(
-              style: TextButton.styleFrom(
-                backgroundColor: Colors.white.withValues(alpha: 0.14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-              ),
-              onPressed: () => _bukaGabungMatkul(context),
-              icon: const Icon(
-                Icons.add_link_rounded,
-                size: 16,
-                color: Colors.white,
-              ),
-              label: const Text(
-                'Gabung Mata Kuliah',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
           ),
           Expanded(
             child: Consumer<KelasProvider>(

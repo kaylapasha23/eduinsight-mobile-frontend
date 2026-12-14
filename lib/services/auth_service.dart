@@ -44,7 +44,18 @@ class AuthService {
   static Future<void> saveToken(String token) => store.saveToken(token);
   static Future<void> clearToken() => store.clearToken();
 
-  /// Helper untuk POST dengan mencoba semua kandidat URL otomatis
+  /// Bangunkan server serverless (Vercel) lebih awal saat splash screen agar login pertama tidak timeout
+  static Future<void> warmUpBackend() async {
+    try {
+      await http
+          .get(Uri.parse('https://eduinsight-backend.vercel.app/'))
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Abaikan error warm-up
+    }
+  }
+
+  /// Helper untuk POST dengan mencoba semua kandidat URL otomatis + auto-retry untuk cold start Vercel
   static Future<http.Response> _postWithFallback(
     String endpoint, {
     required Map<String, dynamic> body,
@@ -66,36 +77,46 @@ class AuthService {
       ..._candidateBaseUrls.where((b) => b != preferredAuthBase),
     ];
 
+    final int maxAttemptsPerHost = kReleaseMode ? 2 : 1;
+
     for (final base in candidates) {
-      try {
-        final res = await http
-            .post(
-              Uri.parse('$base/$endpoint'),
-              headers: mergedHeaders,
-              body: encodedBody,
-            )
-            .timeout(const Duration(seconds: 12));
-        // Abaikan 404/5xx non-API (mis. Next.js di port 3000) agar lanjut ke port backend 5001
-        if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
-          debugPrint('Lewati $base/$endpoint (status ${res.statusCode})');
-          continue;
-        }
-        _cachedWorkingUrl = base;
-        return res;
-      } catch (e) {
-        debugPrint('Gagal di $base: $e');
-        if (base == _cachedWorkingUrl) {
-          _cachedWorkingUrl = null;
+      for (int attempt = 0; attempt < maxAttemptsPerHost; attempt++) {
+        try {
+          final res = await http
+              .post(
+                Uri.parse('$base/$endpoint'),
+                headers: mergedHeaders,
+                body: encodedBody,
+              )
+              .timeout(const Duration(seconds: 20));
+          // Abaikan 404/5xx non-API sementara (mis. cold start Vercel atau port salah)
+          if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
+            debugPrint('Lewati $base/$endpoint (status ${res.statusCode}, attempt ${attempt + 1})');
+            if (attempt + 1 < maxAttemptsPerHost) {
+              await Future.delayed(const Duration(milliseconds: 1200));
+            }
+            continue;
+          }
+          _cachedWorkingUrl = base;
+          return res;
+        } catch (e) {
+          debugPrint('Gagal di $base (attempt ${attempt + 1}): $e');
+          if (base == _cachedWorkingUrl) {
+            _cachedWorkingUrl = null;
+          }
+          if (attempt + 1 < maxAttemptsPerHost) {
+            await Future.delayed(const Duration(milliseconds: 1200));
+          }
         }
       }
     }
 
     throw Exception(
-      'Tidak dapat terhubung ke server backend di port 5001 maupun 3000. Pastikan server backend sedang berjalan.',
+      'Koneksi ke server melebihi batas waktu. Periksa koneksi internet Anda lalu coba lagi.',
     );
   }
 
-  /// Helper untuk GET dengan mencoba semua kandidat URL otomatis
+  /// Helper untuk GET dengan mencoba semua kandidat URL otomatis + auto-retry untuk cold start Vercel
   static Future<http.Response> _getWithFallback(
     String endpoint, {
     Map<String, String>? headers,
@@ -110,29 +131,39 @@ class AuthService {
       ..._candidateBaseUrls.where((b) => b != preferredAuthBase),
     ];
 
+    final int maxAttemptsPerHost = kReleaseMode ? 2 : 1;
+
     for (final base in candidates) {
-      try {
-        final res = await http
-            .get(
-              Uri.parse('$base/$endpoint'),
-              headers: headers,
-            )
-            .timeout(const Duration(seconds: 12));
-        if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
-          debugPrint('Lewati $base/$endpoint (status ${res.statusCode})');
-          continue;
-        }
-        _cachedWorkingUrl = base;
-        return res;
-      } catch (e) {
-        debugPrint('Gagal di $base: $e');
-        if (base == _cachedWorkingUrl) {
-          _cachedWorkingUrl = null;
+      for (int attempt = 0; attempt < maxAttemptsPerHost; attempt++) {
+        try {
+          final res = await http
+              .get(
+                Uri.parse('$base/$endpoint'),
+                headers: headers,
+              )
+              .timeout(const Duration(seconds: 20));
+          if (res.statusCode == 404 || res.statusCode >= 500 || !_isJsonResponse(res)) {
+            debugPrint('Lewati $base/$endpoint (status ${res.statusCode}, attempt ${attempt + 1})');
+            if (attempt + 1 < maxAttemptsPerHost) {
+              await Future.delayed(const Duration(milliseconds: 1200));
+            }
+            continue;
+          }
+          _cachedWorkingUrl = base;
+          return res;
+        } catch (e) {
+          debugPrint('Gagal di $base (attempt ${attempt + 1}): $e');
+          if (base == _cachedWorkingUrl) {
+            _cachedWorkingUrl = null;
+          }
+          if (attempt + 1 < maxAttemptsPerHost) {
+            await Future.delayed(const Duration(milliseconds: 1200));
+          }
         }
       }
     }
 
-    throw Exception('Tidak dapat terhubung ke backend.');
+    throw Exception('Gagal terhubung ke server. Periksa koneksi internet Anda.');
   }
 
   // ─────────────────────────────────────────
@@ -193,7 +224,7 @@ class AuthService {
     } catch (e) {
       return {
         'success': false,
-        'message': 'Gagal terhubung ke server. Pastikan backend berjalan.\n($e)',
+        'message': 'Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.',
       };
     }
   }
@@ -221,7 +252,7 @@ class AuthService {
     } catch (e) {
       return {
         'success': false,
-        'message': 'Gagal terhubung ke server. Pastikan backend berjalan.\n($e)',
+        'message': 'Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.',
       };
     }
   }

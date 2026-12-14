@@ -502,9 +502,7 @@ class _IpkScreenState extends State<IpkScreen> {
                   // Garis 1: IPK Kumulatif (Biru)
                   LineChartBarData(
                     spots: _ipkSpots,
-                    isCurved: true,
-                    curveSmoothness: 0.3,
-                    preventCurveOverShooting: true,
+                    isCurved: false,
                     color: const Color(0xFF2563EB),
                     barWidth: 3.5,
                     isStrokeCapRound: true,
@@ -537,9 +535,7 @@ class _IpkScreenState extends State<IpkScreen> {
                   // Garis 2: IPS Semester (Hijau Emerald, putus-putus agar tetap terlihat saat sama dengan IPK)
                   LineChartBarData(
                     spots: _ipsSpots,
-                    isCurved: true,
-                    curveSmoothness: 0.3,
-                    preventCurveOverShooting: true,
+                    isCurved: false,
                     color: const Color(0xFF10B981),
                     barWidth: 2.5,
                     dashArray: [6, 4],
